@@ -202,6 +202,19 @@ jobs:
       - name: Select defconfig and inspect status
         working-directory: UniXNU
         run: |
+          # Allow 2 GiB sparse in-RAM Data disk (data_gib = 2) so NativeRamBlock stays in writable
+          # sparse.pages mode (logical <= 0x80000000) without needing a persistent UFS store.
+          python3 -c "
+          from pathlib import Path
+          for rel, old, new in [
+              ('scripts/make-data-seed.py', '3 <= args.gib', '2 <= args.gib'),
+              ('scripts/seed-data-grow.py', '3 <= gib <= MAX_GIB', '2 <= gib <= MAX_GIB'),
+          ]:
+              p = Path(rel)
+              s = p.read_text()
+              assert old in s, f'{rel} missing {old}'
+              p.write_text(s.replace(old, new, 1))
+          "
           ./unixnu defconfig "$DEFCONFIG" --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1
           ./unixnu status --json
 
