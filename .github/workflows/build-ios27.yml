@@ -70,15 +70,6 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: Check out xengoski/uefi-mtn-nx1 (BootShim + configs + mkbootimg + font)
-        uses: actions/checkout@v4
-        with:
-          repository: xengoski/uefi-mtn-nx1
-          ref: mtn-nx1
-          path: uefi-mtn-nx1
-          submodules: false
-          persist-credentials: false
-
       - name: Check out rootstockos/NativeMetal
         uses: actions/checkout@v4
         with:
@@ -221,9 +212,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           if [ "${{ inputs.build_stage }}" = "kernel-only" ]; then
-            ./unixnu build kernel --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1 --uefi ../uefi-mtn-nx1
+            ./unixnu build kernel --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1 --uefi ../UniXNU-mtn-nx1/uefi
           else
-            ./unixnu build kernel runtime --init-data --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1 --uefi ../uefi-mtn-nx1
+            ./unixnu build kernel runtime --init-data --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1 --uefi ../UniXNU-mtn-nx1/uefi
             cp "$OUT_DIR/runtime/data.dbr" "$SEED_PATH"
             ls -lh "$SEED_PATH" "$OUT_DIR/kernel/kernel.macho"
           fi
@@ -283,9 +274,9 @@ jobs:
           UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          ./unixnu build runtime --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1 --uefi ../uefi-mtn-nx1 --data-ramdisk "$SEED_PATH"
-          ./unixnu build payload --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1 --uefi ../uefi-mtn-nx1 --data-ramdisk "$SEED_PATH" --kernel-arg msgbuf=1048576
-          ./unixnu bootimg --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1 --uefi ../uefi-mtn-nx1 \
+          ./unixnu build runtime --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1 --uefi ../UniXNU-mtn-nx1/uefi --data-ramdisk "$SEED_PATH"
+          ./unixnu build payload --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1 --uefi ../UniXNU-mtn-nx1/uefi --data-ramdisk "$SEED_PATH" --kernel-arg msgbuf=1048576
+          ./unixnu bootimg --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1 --uefi ../UniXNU-mtn-nx1/uefi \
             --fd ../UniXNU-mtn-nx1/firmware/SILICIUM_UEFI.fd \
             --dtb ../UniXNU-mtn-nx1/firmware/live.dtb \
             -o "$RUNNER_TEMP/out/boot-ios27.img"
