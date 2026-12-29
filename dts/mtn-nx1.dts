@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Honor X9d (MTN-NX1, SM6650 / volcano6, msm-id 640): board memory and CPU selection on shared sm7635.dtsi.
+/dts-v1/;
+/include/ "sm7635.dtsi"
+
+/ {
+    model = "Honor X9d (MTN-NX1)";
+    compatible = "honor,mtn-nx1", "qcom,volcano";
+
+    // High DRAM bank verified from live /proc/iomem and live.dtb on 12 GB MTN-NX1:
+    //   0x8bf800000-0xaffffefff is System RAM, with Honor static reservations at 0xaef180000-0xaffffefff.
+    //   We expose 0x8c0000000..0xaef180000 (size 0x22f180000, ~8.74 GiB) to stay strictly below reserved RAM.
+    memory@8c0000000 {
+        device_type = "memory";
+        reg = <0x8 0xc0000000 0x2 0x2f180000>;
+    };
+
+    // launchd starts wifid only when a "wlan" DT node is present. Live MTN-NX1 uses 17110040.qcom,wcn6750.
+    wlan {
+        compatible = "qcom,wcn6750";
+        unixnu,adt-name = "wlan";
+        status = "okay";
+    };
+
+    // WCN6750 Bluetooth (H4 UART at 3.2 Mbaud), matching UniXNU-asteroids.
+    bluetooth {
+        device_type = "bluetooth";
+        compatible = "qcom,wcn6750-bt";
+        unixnu,adt-name = "bluetooth";
+        transport-encoding = <1>;
+        transport-speed = <3200000>;
+        status = "okay";
+    };
+};
+
+// 4x Cortex-A520 (0xd80) E-cluster + 4x Cortex-A720 (0xd81) P-cluster (verified via /proc/cpuinfo).
+&cpu0 { unixnu,cluster-type = "E"; };
+&cpu1 { unixnu,cluster-type = "E"; };
+&cpu2 { unixnu,cluster-type = "E"; };
+&cpu3 { unixnu,cluster-type = "E"; };
+&cpu4 { unixnu,cluster-type = "P"; };
+&cpu5 { unixnu,cluster-type = "P"; };
+&cpu6 { unixnu,cluster-type = "P"; };
+&cpu7 { unixnu,cluster-type = "P"; };
+&ufs { status = "okay"; };

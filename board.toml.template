@@ -1,0 +1,141 @@
+# Draft Format-2 board.toml for Honor X9d (MTN-NX1, SM6650 / Qualcomm "volcano")
+# Derived from rootstockos/UniXNU-asteroids/board.toml.
+# Every value marked TODO_FROM_FDT_OR_FW MUST be filled from the phone's live FDT,
+# /proc/iomem, or stock MTN-NX1 firmware before building or booting. DO NOT GUESS.
+schema_version = 2
+
+[board]
+name = "mtn-nx1"
+soc = "SM6650"
+soc_source = "sm7635" # volcano6.dtsi includes volcano.dtsi verbatim (same regs/GIC/UFS/GPU/GMU)
+os_profile = "ios-27.0.1-24A446"
+description = "Honor X9d (MTN-NX1, SM6650 / volcano, 12 GB, 1200x2640@120Hz)"
+kit = "mtn-nx1"
+
+[components]
+include = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "SoftwareAES",
+  "RamBlock",
+  "XnuPrelink",
+  "DarwinBoot",
+  "GopFramebuffer",
+  "AppleKeyStoreState",
+  "QcomGeniSpi",
+  "AdrenoPM4",
+  "ArmSmmu4K",
+  "AdrenoFirmware",
+  "Adreno740",      # rootstockos/NativeAdreno (branch asteroids) for Adreno 810 (gen8)
+  "ShengUfs",       # optional during RAM-disk bring-up; same 1d84000.ufshc
+  "ShengHidInput",
+  "Sm7635Platform", # reused verbatim from UniXNU-sm7635-common
+  "QcomPmicRtc",
+]
+
+[device_tree]
+source = "device:dts/mtn-nx1.dts"
+include_dirs = ["soc:dts"]
+
+# DO NOT repartition live Android userdata (F2FS/FBE/Virtual-A/B).
+# Verified read-only from /sys/block/sda/sda62 (512B sysfs sectors / 8 = 4 KiB UFS LBAs; logical_block_size=4096):
+# sda62 start512=31539200 size512=463286272 (220.91 GiB).
+# Leave unused for RAM-disk bring-up, or map a pinned unencrypted extent range inside sda62.
+[userdata]
+first_lba = 0x3c2800  # verified from sda_parts.txt (sda62 userdata)
+last_lba  = 0x3afcdff # verified from sda_parts.txt (sda62 userdata)
+lba_bytes = 4096
+windows = [
+  { name = "OS", component = "OS" },
+  { name = "SystemOS", component = "Cryptex1,SystemOS" },
+]
+
+[payload]
+volume = "MTNNX1ESP"
+size_mib = 128
+loader = "firmware"
+title = "MTN-NX1: iOS 27 (volcano/SM6650)"
+timeout = 3
+# 12 GB device: asteroids 12 GB comment uses 0x23FE00000 at 0x8C0000000.
+# MUST verify exact DRAM bank end against MTN-NX1 /proc/iomem before booting.
+dram_size = "0x23FE00000" # TODO_FROM_FDT_OR_FW: verify against /proc/iomem
+panic_screen = true
+
+[payload.display]
+panel_width = 1200  # verified via dumpsys display (1200x2640, 60/90/120 Hz, 429 dpi)
+panel_height = 2640
+
+[payload.adt]
+chip_id = "8140"
+unique_chip_id = "required"
+root_match_volume_uuid = "634783FE-1961-47A7-959E-C2676F56F57A" # iOS 27.0.1 24A446 OS volume
+packed_data_ramdisk = true
+persistent_data = false # safer default for initial RAM-disk bring-up
+owned_memory_size = "0x130000000" # start at 4.75 GiB (safe initial window; tune after /proc/iomem check)
+
+[bootimg]
+payload_in_kernel = true
+
+# Verified from live ADB (Adreno810v1) + SM6650 volcano-gpu.dtsi + adreno-gpulist.h
+# Firmware blobs pulled & SHA-256 verified in ../firmware/live-dump/fw/:
+#   gen80300_gmu.bin (88980 B) d7247274128ab7ee717e49a603d3220bb074967175c6593a304db6f49dd3ee19
+#   gen80300_sqe.fw  (85844 B) 046f5aea37fd8ec09af247edb07b9266bfecdbf6220ed5b2b56ed988fc6f5d5f
+#   gen80300_zap.mbn (15448 B) 489796bcb9bebef36c58826683cbfeaab9012724ad1a9050398068c008dde314
+[gpu]
+model = "Adreno810"
+chip_id = "0x44010000"
+compatible = "qcom,adreno-gpu-gen8-3-0"
+family = "ADRENO_8XX_GEN1"
+gpu_base = "0x3d00000"
+gpu_size = "0x40000"
+rscc_base = "0x3d50000"
+rscc_size = "0x10000"
+cx_misc_base = "0x3d9e000"
+cx_misc_size = "0x2000"
+gmu_base = "0x3d37000"
+gmu_size = "0x68000"
+gmu_ao_base = "0x3d40000"
+gmu_ao_size = "0x10000"
+smmu_base = "0x3da0000"
+sid_user = 0x00
+sid_secure = 0x02
+sid_gmu = 0x05
+gpucc_base = "0x3d90000"
+gmem_bytes = "0x90000"
+gmu_chip_id = "0x8030000"
+gmu_pool_base = "0x0" # TODO_FROM_FDT_OR_FW: pick 32 MiB from MTN-NX1 DXE_Heap1 in MemoryMapLib.c
+gmu_pool_bytes = "0x02000000"
+preempt_record_bytes = "0x473800"
+ubwc_version = 4
+highest_bank_bit = 14 # TODO_FROM_FDT_OR_FW: verify LPDDR4X (14) vs LPDDR5 (15) from MTN-NX1 DT
+zap_region = "TODO_FROM_FDT_OR_FW" # ref volcano-reserved-memory.dtsi uses gpu_microcode_region@9ea9a000; verify on Honor
+
+[firmware]
+config = "mtn-nx1"
+dsc = "Platforms/Honor/mtnnx1Pkg/mtnnx1.dsc" # TODO: create from asteroidsPkg + Honor X9d MemoryMapLib.c & uefi_a DXEs
+fd = "Build/mtnnx1Pkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+submodules = ["Common/Mu", "Common/Mu_OEM_Sample", "Silicium-ACPI", "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"]
+
+[adt.chosen.u32]
+display-dot-pitch = 429 # verified via dumpsys display (xDpi=429.295, yDpi=427.108)
+
+[adt.product.string]
+model = "honor,mtn-nx1"
+
+[adt.product.u32]
+thin-bezel = 1
+
+[adt.defaults.u32]
+sleep-disabled = 1
+vmm-present = 1
+"kern.maxvnodes" = 78848
+
+[adt.buttons.string]
+compatible = "buttons"
+device_type = "buttons"
+
+[adt.buttons.strings]
+button-names = ["hold", "voldown", "volup"]
+
+[adt.buttons.u32]
+home-button-type = 2

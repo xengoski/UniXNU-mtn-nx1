@@ -1,0 +1,88 @@
+name: Build Honor X9d (MTN-NX1) iOS 27 (Draft)
+
+# Draft workflow — NOT pushed to GitHub yet.
+# Runs macOS-only UniXNU steps (Xcode iOS 27 SDK, AEA IPSW decryption, NativeMetal,
+# APFS Data seed resizing) on GitHub Actions Apple Silicon runners.
+# NEVER commit IPSWs, owner signing keys, or proprietary firmware blobs to the repo.
+
+on:
+  workflow_dispatch:
+    inputs:
+      os_profile:
+        description: UniXNU OS profile
+        type: choice
+        options:
+          - ios-27.0.1-24A446
+          - ipados-17.7.11-21H461
+        default: ios-27.0.1-24A446
+      runner:
+        description: Hosted macOS runner (macos-26 arm64 recommended)
+        type: choice
+        options:
+          - macos-26
+          - macos-26-intel
+        default: macos-26
+      build_metal:
+        description: Build NativeMetal Adreno 810 userspace driver bundle
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mtn-nx1-${{ github.ref }}-${{ inputs.os_profile }}
+  cancel-in-progress: false
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout device repo (mtn-nx1)
+        uses: actions/checkout@v4
+        with:
+          path: UniXNU-mtn-nx1
+
+      - name: Checkout rootstockos/UniXNU (asteroids branch)
+        uses: actions/checkout@v4
+        with:
+          repository: rootstockos/UniXNU
+          ref: asteroids
+          submodules: recursive
+          path: UniXNU
+
+      - name: Checkout rootstockos/uefi-asteroids (VolcanoPkg)
+        uses: actions/checkout@v4
+        with:
+          repository: rootstockos/uefi-asteroids
+          ref: asteroids
+          path: uefi-mtn-nx1
+
+      - name: Install build dependencies
+        run: |
+          brew install dtc ninja cmake unifdef mtools llvm bison
+          echo "/opt/homebrew/opt/bison/bin" >> "$GITHUB_PATH"
+          echo "/opt/homebrew/opt/llvm/bin" >> "$GITHUB_PATH"
+
+      - name: Validate board.toml and compile mtn-nx1.dts
+        run: |
+          python3 -c "import tomllib; tomllib.load(open('UniXNU-mtn-nx1/board.toml', 'rb')); print('board.toml OK')"
+          dtc -I dts -O dtb -i UniXNU/soc/sm7635/dts UniXNU-mtn-nx1/dts/mtn-nx1.dts -o /tmp/mtn-nx1.dtb 2>&1 || \
+            echo "NOTE: pass UniXNU-sm7635-common/dts include path once soc feed is fetched"
+
+      - name: Verify Xcode / iOS SDK availability
+        run: |
+          xcode-select -p
+          xcrun --sdk iphoneos --show-sdk-version || true
+
+      - name: Build UniXNU kernel & runtime (placeholder — wire after mtnnx1Pkg + firmware secrets)
+        run: |
+          echo "TODO: wire ./unixnu build kernel runtime --os ${{ inputs.os_profile }} -D ../UniXNU-mtn-nx1 --uefi ../uefi-mtn-nx1 --edk2 ../uefi-mtn-nx1/Mu_Basecore"
+          echo "Requires GitHub Secrets for owner signing key and any non-public board inputs."
+          echo "build_metal=${{ inputs.build_metal }}"

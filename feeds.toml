@@ -1,0 +1,6 @@
+# The SoC profile this board selects (board.toml [board] soc_source).
+[[source]]
+name = "sm7635"
+kind = "soc"
+git = "https://github.com/rootstockos/UniXNU-sm7635-common"
+commit = "47dc6aa0ba67a0ea581a1e3e7269361f1e2e5619"

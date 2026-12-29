@@ -1,0 +1,13 @@
+# Keep build artifacts, Apple IPSWs, and private signing keys out of git
+Build/
+build/
+out/
+.cache/
+*.ipsw
+*.aea
+*.dmg
+*.dbr
+owner.pem
+owner-public.pem
+__pycache__/
+*.pyc

@@ -1,0 +1,159 @@
+# Verified Format-2 board.toml for Honor X9d (MTN-NX1, SM6650 / volcano6, msm-id 640)
+# All hardware addresses, memory bounds, display geometry, GPU firmware hashes, and
+# UFS LBA bounds are verified from the device's live FDT, /proc/iomem, xbl_config_a.img,
+# uefi_a.img (BOOT.MXF.2.1-01955-LANAI-1.98554.17), and /sys/block/sda.
+schema_version = 2
+
+[board]
+name = "mtn-nx1"
+soc = "SM6650"
+soc_source = "sm7635" # volcano6 (msm-id 640) shares volcano.dtsi verbatim
+os_profile = "ios-27.0.1-24A446"
+description = "Honor X9d (MTN-NX1, SM6650 / volcano6, 12 GB LPDDR4X, 1200x2640@120Hz)"
+kit = "mtn-nx1"
+
+[components]
+include = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "SoftwareAES",
+  "RamBlock",
+  "XnuPrelink",
+  "DarwinBoot",
+  "GopFramebuffer",
+  "AppleKeyStoreState",
+  "QcomGeniSpi",
+  "AdrenoPM4",
+  "ArmSmmu4K",
+  "AdrenoFirmware",
+  "Adreno740",      # rootstockos/NativeAdreno (branch asteroids) for Adreno 810 (gen8)
+  "ShengUfs",       # same 1d84000.ufshc (use RamBlock for first boot; pinned image extent later)
+  "ShengHidInput",
+  "Sm7635Platform", # reused verbatim from UniXNU-sm7635-common
+  "QcomPmicRtc",
+]
+
+[device_tree]
+source = "device:dts/mtn-nx1.dts"
+include_dirs = ["soc:dts"]
+
+# DO NOT repartition live Android userdata (F2FS/FBE/Virtual-A/B).
+# Exact 4 KiB LBA geometry of sda62 (userdata, 220.91 GiB) verified from /sys/block/sda/sda62:
+#   start512 = 31539200, size512 = 463286272, logical_block_size = 4096.
+[userdata]
+first_lba = 0x3c2800
+last_lba  = 0x3afcdff
+lba_bytes = 4096
+windows = [
+  { name = "OS", component = "OS" },
+  { name = "SystemOS", component = "Cryptex1,SystemOS" },
+]
+
+[payload]
+volume = "MTNNX1ESP"
+size_mib = 128
+loader = "firmware"
+title = "MTN-NX1: iOS 27 (volcano6/SM6650)"
+timeout = 3
+# High DRAM 0x8c0000000..0xaef180000 (stops strictly before Honor reserved region 0xaef180000-0xaffffefff).
+dram_size = "0x22F180000"
+panic_screen = true
+
+[payload.display]
+panel_width = 1200   # verified: 1200x2640 @ 60/90/120 Hz, 71x157 mm (panel_SN /0-/>>HKS-113/O.521.A33)
+panel_height = 2640
+
+[payload.adt]
+chip_id = "8140"
+unique_chip_id = "required" # generate local platform seed; never commit
+root_match_volume_uuid = "634783FE-1961-47A7-959E-C2676F56F57A" # iOS 27.0.1 24A446 OS volume
+packed_data_ramdisk = true
+persistent_data = false # safer default for initial RAM-disk bring-up
+owned_memory_size = "0x130000000" # 4.75 GiB initial XNU window (fits well within 8.74 GiB bank)
+
+[bootimg]
+payload_in_kernel = true
+
+# Verified from live MTN-NX1 (Adreno810v1, live.dtb, ddr_device_type=7 LPDDR4X, fw/gen80300_*):
+#   gen80300_gmu.bin (88980 B) sha256 d7247274128ab7ee717e49a603d3220bb074967175c6593a304db6f49dd3ee19
+#   gen80300_sqe.fw  (85844 B) sha256 046f5aea37fd8ec09af247edb07b9266bfecdbf6220ed5b2b56ed988fc6f5d5f
+#   gen80300_zap.mbn (15448 B) sha256 489796bcb9bebef36c58826683cbfeaab9012724ad1a9050398068c008dde314
+# NOTE: MTN-NX1 fallback GPU bin (qcom,gpu-pwrlevels-1, sku=[2,0]) caps at 895 MHz (vs 1050 MHz on asteroids).
+# See scripts/data/a810-gmu-votes.json derived from live.dtb.
+[gpu]
+model = "Adreno810"
+chip_id = "0x44010000"
+compatible = "qcom,adreno-gpu-gen8-3-0"
+family = "ADRENO_8XX_GEN1"
+gpu_base = "0x3d00000"
+gpu_size = "0x40000"
+rscc_base = "0x3d50000"
+rscc_size = "0x10000"
+cx_misc_base = "0x3d9e000"
+cx_misc_size = "0x2000"
+gmu_base = "0x3d37000"
+gmu_size = "0x68000"
+gmu_ao_base = "0x3d40000"
+gmu_ao_size = "0x10000"
+smmu_base = "0x3da0000"
+sid_user = 0x00
+sid_secure = 0x02
+sid_gmu = 0x05
+gpucc_base = "0x3d90000"
+gmem_bytes = "0x90000"
+gmu_chip_id = "0x8030000"
+gmu_pool_base = "0xE6440000"  # first 32 MiB of Honor DXE_Heap1 (0xE6440000 + 0x024C0000), matches asteroids
+gmu_pool_bytes = "0x02000000"
+preempt_record_bytes = "0x473800"
+ubwc_version = 4              # verified from live.dtb: qcom,ubwc-mode = <4>
+highest_bank_bit = 14         # verified from live.dtb: ddr_device_type = <7> (LPDDR4X)
+zap_region = "gpu_microcode_region@9ea9a000" # verified from live.dtb (0x9ea9a000 + 0x2000, no-map)
+
+[firmware]
+config = "mtn-nx1"
+dsc = "Platforms/Honor/mtnnx1Pkg/mtnnx1.dsc"
+fd = "Build/mtnnx1Pkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+submodules = ["Common/Mu", "Common/Mu_OEM_Sample", "Silicium-ACPI", "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"]
+packages = [
+  "{uefi}",
+  "{uefi}/Platforms/Honor",
+  "{tree}/package",
+  "{tree}/drivers/DarwinBoot",
+  "{edk2}",
+  "{uefi}/Common/Mu",
+  "{uefi}/Common/Mu_OEM_Sample",
+  "{uefi}/Silicon/Qualcomm",
+  "{uefi}/Silicon/Silicium",
+  "{uefi}/Silicium-ACPI",
+  "{uefi}/Silicium-ACPI/Silicon/Qualcomm",
+]
+
+[firmware.defines]
+ENABLE_SECUREBOOT = "0"
+MEMORY_PROTECTION = "TRUE"
+SHIP_MODE = "FALSE"
+BUILDID_STRING = "mtn-nx1-build1"
+
+[adt.chosen.u32]
+display-dot-pitch = 429 # verified via dumpsys display (xDpi=429.295, yDpi=427.108) and 71x157 mm @ 1200x2640
+
+[adt.product.string]
+model = "honor,mtn-nx1"
+
+[adt.product.u32]
+thin-bezel = 1
+
+[adt.defaults.u32]
+sleep-disabled = 1
+vmm-present = 1
+"kern.maxvnodes" = 78848
+
+[adt.buttons.string]
+compatible = "buttons"
+device_type = "buttons"
+
+[adt.buttons.strings]
+button-names = ["hold", "voldown", "volup"]
+
+[adt.buttons.u32]
+home-button-type = 2
