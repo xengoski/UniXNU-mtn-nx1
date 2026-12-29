@@ -1,20 +1,8 @@
-name: Build Honor X9d (MTN-NX1) iOS 27 (Draft)
-
-# Draft workflow — NOT pushed to GitHub yet.
-# Runs macOS-only UniXNU steps (Xcode iOS 27 SDK, AEA IPSW decryption, NativeMetal,
-# APFS Data seed resizing) on GitHub Actions Apple Silicon runners.
-# NEVER commit IPSWs, owner signing keys, or proprietary firmware blobs to the repo.
+name: Build Honor X9d (MTN-NX1) iOS 27 (Build 1B)
 
 on:
   workflow_dispatch:
     inputs:
-      os_profile:
-        description: UniXNU OS profile
-        type: choice
-        options:
-          - ios-27.0.1-24A446
-          - ipados-17.7.11-21H461
-        default: ios-27.0.1-24A446
       runner:
         description: Hosted macOS runner (macos-26 arm64 recommended)
         type: choice
@@ -22,67 +10,366 @@ on:
           - macos-26
           - macos-26-intel
         default: macos-26
-      build_metal:
-        description: Build NativeMetal Adreno 810 userspace driver bundle
-        type: boolean
-        default: false
+      xcode:
+        description: Preferred Xcode version (/Applications/Xcode_<version>.app); auto-falls back to newest 26.x if missing
+        required: true
+        default: "26.6"
+      unixnu_ref:
+        description: rootstockos/UniXNU branch or commit
+        required: true
+        default: asteroids
+      native_metal_ref:
+        description: rootstockos/NativeMetal branch or commit
+        required: true
+        default: asteroids
+      build_stage:
+        description: Build stage (full = policies + kernel + Mesa + NativeMetal + runtime + payload + bootimg)
+        type: choice
+        options:
+          - full
+          - kernel-only
+        default: full
 
 permissions:
   contents: read
 
 concurrency:
-  group: mtn-nx1-${{ github.ref }}-${{ inputs.os_profile }}
+  group: mtn-nx1-build1b-${{ github.ref }}-${{ inputs.build_stage }}
   cancel-in-progress: false
 
 env:
   HOMEBREW_NO_AUTO_UPDATE: 1
   HOMEBREW_NO_INSTALL_CLEANUP: 1
   HOMEBREW_NO_ENV_HINTS: 1
+  OS_PROFILE: ios-27.0.1-24A446
+  DEFCONFIG: mtn-nx1_ios27_defconfig
+  UNIXNU_GPU_BACKEND: m2v
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   build:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 300
     steps:
-      - name: Checkout device repo (mtn-nx1)
+      - name: Check out UniXNU-mtn-nx1
         uses: actions/checkout@v4
         with:
           path: UniXNU-mtn-nx1
+          submodules: recursive
+          persist-credentials: false
 
-      - name: Checkout rootstockos/UniXNU (asteroids branch)
+      - name: Check out rootstockos/UniXNU
         uses: actions/checkout@v4
         with:
           repository: rootstockos/UniXNU
-          ref: asteroids
-          submodules: recursive
+          ref: ${{ inputs.unixnu_ref }}
           path: UniXNU
+          submodules: recursive
+          persist-credentials: false
 
-      - name: Checkout rootstockos/uefi-asteroids (VolcanoPkg)
+      - name: Check out xengoski/uefi-mtn-nx1 (BootShim + configs + mkbootimg + font)
         uses: actions/checkout@v4
         with:
-          repository: rootstockos/uefi-asteroids
-          ref: asteroids
+          repository: xengoski/uefi-mtn-nx1
+          ref: mtn-nx1
           path: uefi-mtn-nx1
+          submodules: false
+          persist-credentials: false
 
-      - name: Install build dependencies
-        run: |
-          brew install dtc ninja cmake unifdef mtools llvm bison
-          echo "/opt/homebrew/opt/bison/bin" >> "$GITHUB_PATH"
-          echo "/opt/homebrew/opt/llvm/bin" >> "$GITHUB_PATH"
+      - name: Check out rootstockos/NativeMetal
+        uses: actions/checkout@v4
+        with:
+          repository: rootstockos/NativeMetal
+          ref: ${{ inputs.native_metal_ref }}
+          path: NativeMetal
+          submodules: recursive
+          persist-credentials: false
 
-      - name: Validate board.toml and compile mtn-nx1.dts
-        run: |
-          python3 -c "import tomllib; tomllib.load(open('UniXNU-mtn-nx1/board.toml', 'rb')); print('board.toml OK')"
-          dtc -I dts -O dtb -i UniXNU/soc/sm7635/dts UniXNU-mtn-nx1/dts/mtn-nx1.dts -o /tmp/mtn-nx1.dtb 2>&1 || \
-            echo "NOTE: pass UniXNU-sm7635-common/dts include path once soc feed is fetched"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
 
-      - name: Verify Xcode / iOS SDK availability
+      - name: Detect Xcode and validate secrets
+        id: env
+        env:
+          HAS_OWNER: ${{ secrets.OWNER_KEY_PEM != '' }}
+          HAS_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID != '' }}
+          HAS_PASS: ${{ secrets.ARTIFACT_PASSPHRASE != '' }}
         run: |
-          xcode-select -p
-          xcrun --sdk iphoneos --show-sdk-version || true
+          if [ "$HAS_OWNER" != true ] || [ "$HAS_CHIP_ID" != true ] || [ "$HAS_PASS" != true ]; then
+            echo "::error::Missing required secrets (OWNER_KEY_PEM, UNIXNU_UNIQUE_CHIP_ID, ARTIFACT_PASSPHRASE)"
+            exit 1
+          fi
+          pref="/Applications/Xcode_${{ inputs.xcode }}.app"
+          if [ -d "$pref" ]; then
+            xcode_app="$pref"
+          else
+            xcode_app=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$xcode_app" ] || [ ! -d "$xcode_app" ]; then
+            echo "Available Xcodes:"
+            ls -d /Applications/Xcode*.app || true
+            xcode_app=$(xcode-select -p | sed 's|/Contents/Developer$||')
+          fi
+          dev_dir="$xcode_app/Contents/Developer"
+          echo "Selected DEVELOPER_DIR=$dev_dir"
+          echo "DEVELOPER_DIR=$dev_dir" >> "$GITHUB_ENV"
+          echo "OUT_DIR=$GITHUB_WORKSPACE/UniXNU/out/mtn-nx1/$OS_PROFILE/mtn-nx1_ios27" >> "$GITHUB_ENV"
+          echo "NATIVE_METAL_OUT=$RUNNER_TEMP/native-metal" >> "$GITHUB_ENV"
+          echo "SEED_PATH=$RUNNER_TEMP/seed/data-ios27.dbr" >> "$GITHUB_ENV"
+          df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
 
-      - name: Build UniXNU kernel & runtime (placeholder — wire after mtnnx1Pkg + firmware secrets)
+      - name: Install Homebrew and Rust toolchains
         run: |
-          echo "TODO: wire ./unixnu build kernel runtime --os ${{ inputs.os_profile }} -D ../UniXNU-mtn-nx1 --uefi ../uefi-mtn-nx1 --edk2 ../uefi-mtn-nx1/Mu_Basecore"
-          echo "Requires GitHub Secrets for owner signing key and any non-public board inputs."
-          echo "build_metal=${{ inputs.build_metal }}"
+          brew install llvm lld mtools dtc cmake ninja pkgconf bison rustup zstd openssl@3 glslang shaderc blacktop/tap/ipsw
+          if ! command -v unifdef >/dev/null; then
+            brew install unifdef
+            echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
+          fi
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix rustup)/bin" >> "$GITHUB_PATH"
+          export PATH="$(brew --prefix rustup)/bin:$(brew --prefix bison)/bin:$(brew --prefix llvm)/bin:$PATH"
+          rustup toolchain install 1.98.0 --profile minimal --component rust-src --target aarch64-apple-ios
+
+      - name: Report toolchain versions
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --find mig
+          clang --version | head -n 1
+          llvm-objcopy --version | head -n 1
+          rustc +1.98.0 --version
+          bison --version | head -n 1
+          python3 --version
+          missing=0
+          for tool in git make clang cmake ninja pkg-config bison unifdef ld.lld llvm-objcopy mformat mcopy dtc zstd ipsw glslangValidator glslc xcodebuild; do
+            p=$(command -v "$tool" || true)
+            printf '%-18s %s\n' "$tool" "${p:-MISSING}"
+            [ -n "$p" ] || missing=1
+          done
+          df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+          exit "$missing"
+
+      - name: Prepare local owner signing key
+        env:
+          OWNER_KEY_PEM: ${{ secrets.OWNER_KEY_PEM }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys" "$RUNNER_TEMP/seed" "$RUNNER_TEMP/vroot" "$RUNNER_TEMP/out"
+          chmod 700 "$RUNNER_TEMP/keys"
+          printf '%s\n' "$OWNER_KEY_PEM" > "$RUNNER_TEMP/keys/owner.pem"
+          chmod 600 "$RUNNER_TEMP/keys/owner.pem"
+          openssl rsa -in "$RUNNER_TEMP/keys/owner.pem" -pubout -out "$RUNNER_TEMP/keys/owner-public.pem" 2>/dev/null
+          echo "Owner public key SHA-256: $(openssl dgst -sha256 -r "$RUNNER_TEMP/keys/owner-public.pem" | awk '{print $1}')"
+
+      - name: Prepare Adreno 810 GMU inputs from mainline Linux XML/C + Honor firmware
+        run: |
+          python3 UniXNU-mtn-nx1/scripts/prepare-asteroids-gmu.py --fetch
+          python3 UniXNU-mtn-nx1/scripts/prepare-asteroids-gmu-votes.py --from-data
+          python3 UniXNU-mtn-nx1/scripts/prepare-asteroids-tfa.py
+          rm -rf UniXNU-mtn-nx1/build
+
+      - name: Sign and C-verify OS and SystemOS root policies
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 UniXNU-mtn-nx1/scripts/ci-sign-policies.py \
+            --unixnu UniXNU \
+            --device UniXNU-mtn-nx1 \
+            --keys "$RUNNER_TEMP/keys" \
+            --vroot-out "$RUNNER_TEMP/vroot" \
+            --os "$OS_PROFILE" \
+            --defconfig "$DEFCONFIG"
+          df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+
+      - name: Restore XNU build tree cache
+        id: xnu-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            UniXNU/out/*/tree/.cache/xnu-work
+            UniXNU/out/*/*/*/tree/.cache/xnu-work
+            UniXNU/out/*/tree/.cache/fakeroot
+            UniXNU/out/*/*/*/tree/.cache/fakeroot
+            UniXNU/out/*/tree/.cache/sources
+            UniXNU/out/*/*/*/tree/.cache/sources
+            UniXNU/out/*/tree/build/xnu
+            UniXNU/out/*/*/*/tree/build/xnu
+            UniXNU/out/*/tree/build/availability
+            UniXNU/out/*/*/*/tree/build/availability
+            UniXNU/out/*/*/*/xnu-inputs.json
+          key: mtn-nx1-xnu-${{ runner.arch }}-${{ hashFiles('UniXNU/patches/xnu/**', 'UniXNU-mtn-nx1/patches/**', 'UniXNU-mtn-nx1/feeds.toml') }}-${{ github.run_id }}
+          restore-keys: |
+            mtn-nx1-xnu-${{ runner.arch }}-${{ hashFiles('UniXNU/patches/xnu/**', 'UniXNU-mtn-nx1/patches/**', 'UniXNU-mtn-nx1/feeds.toml') }}-
+            mtn-nx1-xnu-${{ runner.arch }}-
+
+      - name: Select defconfig and inspect status
+        working-directory: UniXNU
+        run: |
+          ./unixnu defconfig "$DEFCONFIG" --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1
+          ./unixnu status --json
+
+      - name: Build XNU kernel (+ Mesa & Data seed in full mode)
+        id: kernel
+        working-directory: UniXNU
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ inputs.build_stage }}" = "kernel-only" ]; then
+            ./unixnu build kernel --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1 --uefi ../uefi-mtn-nx1
+          else
+            ./unixnu build kernel runtime --init-data --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1 --uefi ../uefi-mtn-nx1
+            cp "$OUT_DIR/runtime/data.dbr" "$SEED_PATH"
+            ls -lh "$SEED_PATH" "$OUT_DIR/kernel/kernel.macho"
+          fi
+          df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+
+      - name: Save XNU build tree cache
+        if: always() && steps.xnu-cache.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            UniXNU/out/*/tree/.cache/xnu-work
+            UniXNU/out/*/*/*/tree/.cache/xnu-work
+            UniXNU/out/*/tree/.cache/fakeroot
+            UniXNU/out/*/*/*/tree/.cache/fakeroot
+            UniXNU/out/*/tree/.cache/sources
+            UniXNU/out/*/*/*/tree/.cache/sources
+            UniXNU/out/*/tree/build/xnu
+            UniXNU/out/*/*/*/tree/build/xnu
+            UniXNU/out/*/tree/build/availability
+            UniXNU/out/*/*/*/tree/build/availability
+            UniXNU/out/*/*/*/xnu-inputs.json
+          key: mtn-nx1-xnu-${{ runner.arch }}-${{ hashFiles('UniXNU/patches/xnu/**', 'UniXNU-mtn-nx1/patches/**', 'UniXNU-mtn-nx1/feeds.toml') }}-${{ github.run_id }}
+
+      - name: Build Adreno 810 NativeMetal bundle
+        id: metal
+        if: inputs.build_stage == 'full'
+        run: |
+          ninja -C "$OUT_DIR/tree/build/mesa-tu-ios27" \
+            src/freedreno/ir3/libfreedreno_ir3.a \
+            src/freedreno/isa/libir3encode.a \
+            src/freedreno/isa/libir3decode.a \
+            src/freedreno/common/libfreedreno_common.a \
+            src/compiler/nir/libnir.a \
+            src/compiler/isaspec/libisaspec.a \
+            src/compiler/libcompiler.a \
+            src/util/libmesa_util.a \
+            src/c11/impl/libmesa_util_c11.a \
+            src/util/libmesa_util_simd.a \
+            src/util/blake3/libblake3.a
+          (
+            cd NativeMetal && \
+            python3 tools/build_ios_bundle.py \
+              --chip a810 \
+              --mesa-src "$OUT_DIR/tree/.cache/mesa-work" \
+              --mesa-build "$OUT_DIR/tree/build/mesa-tu-ios27" \
+              --pac-rewrite "$GITHUB_WORKSPACE/UniXNU/scripts/rust-pac-rewrite.py" \
+              --out "$NATIVE_METAL_OUT"
+          )
+          ls -lh "$NATIVE_METAL_OUT/NativeAdrenoMetal.bundle"
+          echo "NATIVE_METAL_EXECUTABLE=$NATIVE_METAL_OUT/NativeAdrenoMetal.bundle/NativeAdrenoMetal" >> "$GITHUB_ENV"
+
+      - name: Package runtime with NativeMetal, build payload, and pack boot-ios27.img
+        id: package
+        if: inputs.build_stage == 'full'
+        working-directory: UniXNU
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          ./unixnu build runtime --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1 --uefi ../uefi-mtn-nx1 --data-ramdisk "$SEED_PATH"
+          ./unixnu build payload --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1 --uefi ../uefi-mtn-nx1 --data-ramdisk "$SEED_PATH" --kernel-arg msgbuf=1048576
+          ./unixnu bootimg --os "$OS_PROFILE" -D ../UniXNU-mtn-nx1 --uefi ../uefi-mtn-nx1 \
+            --fd ../UniXNU-mtn-nx1/firmware/SILICIUM_UEFI.fd \
+            --dtb ../UniXNU-mtn-nx1/firmware/live.dtb \
+            -o "$RUNNER_TEMP/out/boot-ios27.img"
+          ls -lh "$RUNNER_TEMP/out/boot-ios27.img" "$OUT_DIR/payload/payload.img"
+
+      - name: Encrypt and stage Build 1B artifacts
+        id: encrypt
+        if: steps.kernel.outcome == 'success'
+        env:
+          ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE }}
+        run: |
+          stage="$RUNNER_TEMP/stage"
+          mkdir -p "$stage/kernel" "$stage/payload" "$stage/boot" "$stage/policies" "$RUNNER_TEMP/encrypted"
+          cp -a "$OUT_DIR/kernel/kernel.macho" "$stage/kernel/"
+          cp -a UniXNU-mtn-nx1/scripts/policies/"$OS_PROFILE"/* "$stage/policies/" 2>/dev/null || true
+          cp -a "$RUNNER_TEMP/vroot"/*.vroot "$stage/policies/" 2>/dev/null || true
+          if [ "${{ inputs.build_stage }}" = "full" ]; then
+            cp -a "$RUNNER_TEMP/out/boot-ios27.img" "$stage/"
+            cp -a "$OUT_DIR/payload/payload.img" "$OUT_DIR/payload/payload.json" "$stage/payload/"
+            cp -a "$RUNNER_TEMP/out/boot.json" "$stage/boot/" 2>/dev/null || true
+            cp -a "$SEED_PATH" "$stage/data-ios27.dbr"
+            cp -a "$NATIVE_METAL_OUT/NativeAdrenoMetal.bundle" "$stage/"
+          fi
+          (cd "$stage" && find . -type f | sort | xargs shasum -a 256 > SHA256SUMS.txt)
+          ls -lh "$stage"
+          tar -C "$stage" -czf - . \
+            | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:ARTIFACT_PASSPHRASE \
+              -out "$RUNNER_TEMP/encrypted/mtn-nx1-build1b-ios27.tar.gz.enc"
+          ls -lh "$RUNNER_TEMP/encrypted/mtn-nx1-build1b-ios27.tar.gz.enc"
+
+      - name: Upload encrypted Build 1B artifacts
+        if: steps.encrypt.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mtn-nx1-build1b-ios27-encrypted
+          path: ${{ runner.temp }}/encrypted/mtn-nx1-build1b-ios27.tar.gz.enc
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Collect sanitized build logs
+        id: logs
+        if: always()
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          ARTIFACT_PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/public-logs"
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+          out = Path(os.environ['RUNNER_TEMP']) / 'public-logs'
+          secrets = [os.environ.get(k, '') for k in ('UNIXNU_UNIQUE_CHIP_ID', 'ARTIFACT_PASSPHRASE')]
+          secrets = [s for s in secrets if s]
+          sources = [
+              Path(os.environ.get('OUT_DIR', '')) / 'logs',
+              Path(os.environ.get('NATIVE_METAL_OUT', '')),
+          ]
+          count = 0
+          for src in sources:
+              if not src.is_dir():
+                  continue
+              for p in sorted(src.glob('*.log')):
+                  data = p.read_bytes()
+                  if b'\0' in data:
+                      continue
+                  text = data.decode('utf-8', 'replace')
+                  for s in secrets:
+                      text = text.replace(s, '***')
+                  text = re.sub(r'https?://[^\s"\']*[?&](?:token|sig|signature|key|X-Amz-Signature)=[^\s"\']*', '***', text, flags=re.I)
+                  (out / p.name).write_text(text)
+                  count += 1
+          print(f'Staged {count} sanitized log file(s)')
+          PY
+
+      - name: Upload sanitized logs
+        if: always() && steps.logs.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mtn-nx1-build1b-logs
+          path: ${{ runner.temp }}/public-logs/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Cleanup proprietary inputs
+        if: always()
+        run: |
+          rm -rf UniXNU/out/ipsw UniXNU/out/feeds "$RUNNER_TEMP/keys" "$RUNNER_TEMP/vroot" "$RUNNER_TEMP/seed" "$RUNNER_TEMP/stage"

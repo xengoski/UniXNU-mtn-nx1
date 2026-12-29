@@ -1,6 +1,6 @@
-# Kernel configuration for iOS 27.0.1 (24A446, the iPhone17,4 restore image) on the Nothing Phone (3a), arm64e. sheng's
-# sheng_ipados27_defconfig (UniXNU/UniXNU-sheng) with this board's pieces. The arch, SoC and OS fragments already set ArmCpu,
-# ArmDTPlatform, source corecrypto and pthread. Select with: ./unixnu defconfig asteroids_ios27_defconfig --os ios-27.0.1-24A446
+# Kernel configuration for iOS 27.0.1 (24A446, the iPhone17,4 restore image) on Honor X9d (MTN-NX1, SM6650 / volcano6), arm64e.
+# Derived from UniXNU-asteroids asteroids_ios27_defconfig. The arch, SoC and OS fragments already set ArmCpu,
+# ArmDTPlatform, source corecrypto and pthread. Select with: ./unixnu defconfig mtn-nx1_ios27_defconfig --os ios-27.0.1-24A446
 CONFIG_XNU_BUILD_ARCHIVES=y
 # 16 KiB CPU pages with the 4 KiB GPU/IOMMU side (upstream f7ea553b, as on sheng iPadOS 27).
 CONFIG_XNU_ARM64_16K_PAGES=y

@@ -1,13 +1,17 @@
-# Keep build artifacts, Apple IPSWs, and private signing keys out of git
+# Keep build artifacts, Apple IPSWs, encrypted bundles, and private signing keys out of git
 Build/
 build/
 out/
 .cache/
+.local-secrets/
+scripts/policies/ios-27.0.1-24A446/
+scripts/policies/ipados-27.0.1-24A446/
 *.ipsw
 *.aea
 *.dmg
 *.dbr
-owner.pem
-owner-public.pem
+*.enc
+*.vroot
+*owner*.pem
 __pycache__/
 *.pyc

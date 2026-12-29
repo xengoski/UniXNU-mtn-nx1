@@ -1,0 +1,53 @@
+# Board patches for xnu-12377 (the iOS 27 profile) in application order, after the arch, SoC and OS series.
+# sheng's xnu-12377 board series (UniXNU/UniXNU-sheng patches/xnu-12377, 2026-11-04): the CPU idle helper and the E/P Edge
+# scheduler (the 3a's A520 / A720 clusters as sheng's), the audio add-on mount, the optional source storage hook and its
+# iPadOS 27 kernel bring-up. Its Wi-Fi and latency trace patches are left out.
+zzye-sheng-cpu-idle.patch
+zzyf-sheng-amp.patch
+zzyd-sheng-audio-addon-mount.patch
+source-storage-runtime.patch
+zzzz-sheng-ipados27-bringup.patch
+# T76: the board's classes registered under the kext lock (OSKextRegisterBoardClasses), unchanged from xnu-10063.
+zzyg-board-class-registration.patch
+# rootstockos/UniXNU's bring-up patches of the xnu-10063 series; these apply to xnu-12377 unchanged.
+arch:../../../patches/xnu/offline-owner-root-auth-bypass.patch
+arch:../../../patches/xnu/zzzz-offline-owner-systemos-bringup.patch
+arch:../../../patches/xnu/zzzzz-video-console-physical-fb.patch
+arch:../../../patches/xnu/zzzzzz-video-console-text.patch
+arch:../../../patches/xnu/zzzzzzz-last-panic-print.patch
+# The watchdog launch policy logs a failure instead of panicking, ported to sheng's xnu-12377 call site.
+zzzzzzzz-watchdog-policy.patch
+# sheng's SIGP recovery can enable a starting core's signals before processor_cpu_reinit asserts they are still disabled.
+zzzzzzzzz-board-sigp-reinit-assert.patch
+# Write-combined mappings of DRAM carveouts stay Normal memory (12377 made them Device-GRE: unaligned copies faulted).
+zzzzzzzzza-board-wcomb-carveouts.patch
+# The OS launchd cache from the GPU add-on's xpc/, so board-selected job environment values apply (sheng's cache mount).
+zzzzzzzzzb-board-launchd-cache-overlay.patch
+# The Wi-Fi supplicant's executable from the add-on's wifi-bin/ over /usr/libexec (sheng's mount, the executable half).
+zzzzzzzzzc-board-wifi-supplicant-mount.patch
+# The read-only PMIC RTC's offset on Data (rootstockos/UniXNU patches/xnu/zzyd-native-rtc-offset.patch, ported to the 12377 call
+# site): restored before launchd, stored on every calendar set, so a network time survives a restart.
+zzzzzzzzzd-board-rtc-offset.patch
+# The native Bluetooth runtime (bluetooth=1): the add-on's bluetooth-lib/ over /usr/lib and bluetooth-bin/ over /usr/sbin (sheng's
+# sheng-bluetooth-runtime.patch).
+zzzzzzzzze-board-bluetooth-runtime-mount.patch
+# The platform sleep hook ArmCpu (UniXNU 2026-11-17) installs with platform-sleep=1: its definition and calls in ml_arm_sleep
+# (UniXNU-sheng sheng-platform-sleep.patch, osfmk/arm64/cpu.c only). Unset on this board; the kernel links ArmCpu again.
+zzzzzzzzzf-board-platform-sleep-hook.patch
+# Kernel events of the IEEE 802.11 class may take one mbuf cluster: the iOS 27 wifid waits for the 540-byte association
+# result (event 9) before it handles the link, and kev_post_msg refused it (EMSGSIZE), which delayed DHCP by about 70 s.
+# zzzzzzzzzg-board-wifi-large-kernel-events.patch: upstream native-wifi-association-event.patch (2026-12-18) lets every kernel event use a cluster
+# LaunchServices' database is kept once a full rebuild was seen (ls-store-ok), and lsd's first boot work is skipped then (its
+# container cleanup removes the /Applications union and the OS cryptex path); otherwise it is dropped as before.
+zzzzzzzzzh-board-ls-store-keep.patch
+# UniXNU's native-4k-bootstrap-capacity now reserves 34 bootstrap table pages (>7 GiB windows); this board's 4.75 GiB window needs 16,
+# and the 72 KiB more does not fit the iOS 27 kernel's __DATA_CONST.
+zzzzzzzzzi-board-bootstrap-tables-16.patch
+# The PMK8550 RTC driver's IOKit entry, missing from UniXNU's xnu-12377 table, and a floor for the restored clock.
+zzzzzzzzzj-board-rtc-start.patch
+# dasd, gamed and others find their resources in /usr/libexec again (the overlay of zzzzzzzzzc hid the system's entries from readdir).
+zzzzzzzzzk-board-libexec-listing.patch
+# defaults-match=0: AppleImage4 does not start on /defaults, where it waits for ever for an AES accelerator and keeps IOKit busy. Off by default.
+zzzzzzzzzl-board-defaults-match.patch
+# Per-process memory limits up to 32 MB are doubled (kern.memlimit_small_factor, memlimit-small=1: off).
+zzzzzzzzzn-board-small-memlimits.patch

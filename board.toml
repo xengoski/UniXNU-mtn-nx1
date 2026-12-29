@@ -10,7 +10,9 @@ soc = "SM6650"
 soc_source = "sm7635" # volcano6 (msm-id 640) shares volcano.dtsi verbatim
 os_profile = "ios-27.0.1-24A446"
 description = "Honor X9d (MTN-NX1, SM6650 / volcano6, 12 GB LPDDR4X, 1200x2640@120Hz)"
-kit = "mtn-nx1"
+# Reuse the "asteroids" kit symlink name inside the UniXNU build tree so inherited
+# package/ and scripts/ resolve kits/asteroids without rewriting every script path.
+kit = "asteroids"
 
 [components]
 include = [
@@ -27,7 +29,7 @@ include = [
   "ArmSmmu4K",
   "AdrenoFirmware",
   "Adreno740",      # rootstockos/NativeAdreno (branch asteroids) for Adreno 810 (gen8)
-  "ShengUfs",       # same 1d84000.ufshc (use RamBlock for first boot; pinned image extent later)
+  "ShengUfs",       # same 1d84000.ufshc
   "ShengHidInput",
   "Sm7635Platform", # reused verbatim from UniXNU-sm7635-common
   "QcomPmicRtc",
@@ -65,10 +67,10 @@ panel_height = 2640
 
 [payload.adt]
 chip_id = "8140"
-unique_chip_id = "required" # generate local platform seed; never commit
+unique_chip_id = "required" # passed via --unique-chip-id / UNIXNU_UNIQUE_CHIP_ID secret; never commit
 root_match_volume_uuid = "634783FE-1961-47A7-959E-C2676F56F57A" # iOS 27.0.1 24A446 OS volume
 packed_data_ramdisk = true
-persistent_data = false # safer default for initial RAM-disk bring-up
+persistent_data = true
 owned_memory_size = "0x130000000" # 4.75 GiB initial XNU window (fits well within 8.74 GiB bank)
 
 [bootimg]
@@ -78,7 +80,7 @@ payload_in_kernel = true
 #   gen80300_gmu.bin (88980 B) sha256 d7247274128ab7ee717e49a603d3220bb074967175c6593a304db6f49dd3ee19
 #   gen80300_sqe.fw  (85844 B) sha256 046f5aea37fd8ec09af247edb07b9266bfecdbf6220ed5b2b56ed988fc6f5d5f
 #   gen80300_zap.mbn (15448 B) sha256 489796bcb9bebef36c58826683cbfeaab9012724ad1a9050398068c008dde314
-# NOTE: MTN-NX1 fallback GPU bin (qcom,gpu-pwrlevels-1, sku=[2,0]) caps at 895 MHz (vs 1050 MHz on asteroids).
+# NOTE: MTN-NX1 fallback GPU bin (qcom,gpu-pwrlevels-1, sku=[2,0]) caps at 895 MHz (level 7).
 # See scripts/data/a810-gmu-votes.json derived from live.dtb.
 [gpu]
 model = "Adreno810"
@@ -157,3 +159,177 @@ button-names = ["hold", "voldown", "volup"]
 
 [adt.buttons.u32]
 home-button-type = 2
+
+# ---- iOS 27.0.1 (24A446, iPhone17,4 restore image), arm64e: ./unixnu ... --os ios-27.0.1-24A446 ----
+[os_overrides."ios-27.0.1-24A446".components]
+include = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "RamBlock",
+  "XnuPrelink",
+  "DarwinBoot",
+  "GopFramebuffer",
+  "AppleKeyStoreState",
+  "QcomGeniSpi",
+  "AdrenoPM4",
+  "ArmSmmu4K",
+  "AdrenoFirmware",
+  "Adreno740",
+  "ShengUfs",
+  "ShengHidInput",
+  "Sm7635Platform",
+  "QcomPmicRtc",
+  "AdrenoMetal",
+]
+
+[os_overrides."ios-27.0.1-24A446".kernel]
+defconfig = "mtn-nx1_ios27_defconfig"
+config_fragments = ["arch:configs/common.config", "soc:configs/sm7635.config", "os:configs/ipados.config"]
+patch_series = [
+  "arch:patches/xnu/series",
+  "soc:patches/xnu-12377/series",
+  "os:patches/xnu/series",
+  "device:patches/xnu-12377/series",
+  "device:patches/xnu-12377-ios27/series",
+  "device:patches/xnu-12377-cslazy/series",
+]
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:QcomPmicRtc",
+  "component:ArmCpu",
+  "build-libpthread-kernel.py",
+  "component:ShengUfs",
+  "build-sheng-source-storage.py --policy-dir scripts/policies/ios-27.0.1-24A446",
+  "component:RamBlock",
+  "prepare-asteroids-gmu-votes.py --from-data",
+  "prepare-asteroids-gmu.py",
+  "prepare-asteroids-tfa.py",
+  "component:AppleKeyStoreState",
+  "component:Adreno740",
+  "component:ShengHidInput",
+  "build-adreno740-accelerator.py",
+  "build-native-legacy-display-27.py",
+  "build-fileset-release-reference.py --tree . --lto",
+]
+
+[os_overrides."ios-27.0.1-24A446".payload]
+size_mib = 128
+root_policies = "{tree}/build/sheng-source-storage/root-policies.bin"
+# Verified iOS 27.0.1 (24A446, D48AP) dyld_shared_cache fixups from UniXNU-asteroids.
+text_fixups = [
+  "dyld_shared_cache_arm64e.01,4061928,08060037,1f2003d5",
+  "dyld_shared_cache_arm64e.38,2660138,c0030054,1f2003d5",
+  "dyld_shared_cache_arm64e.38,25f3290,e8079f1a,08008052",
+  "dyld_shared_cache_arm64e.67,4a06e64,09a55339,29008052",
+  "dyld_shared_cache_arm64e.36,4735a68,88020034,1f2003d5",
+  "dyld_shared_cache_arm64e.01,40ca560,08030037,1f2003d5",
+  "dyld_shared_cache_arm64e.36,41d3f90,020080d2,420080d2",
+  "dyld_shared_cache_arm64e.17,4b9e194,41000054,43000054",
+  "dyld_shared_cache_arm64e.36,47025a8,721cd794,1f2003d5",
+  "dyld_shared_cache_arm64e.36,472784c,e1ccd694,20008052",
+  "dyld_shared_cache_arm64e.15,30c5da0,960200b4e00313aafe952e951f0016eb,e00313aaff952e951f0016eb21020054",
+  "dyld_shared_cache_arm64e.15,30c5db0,0102005411060094,c20240d2e00313aa",
+]
+# Honor X9d Build 1B boot args:
+# - Adreno 810 NativeMetal enabled (dcvs levels 6..7 = 763..895 MHz, matching MTN-NX1 fallback bin)
+# - Nothing 3a hardware-specific probes explicitly DISABLED:
+#     asteroids-touch=0 (Honor uses THP0 on spi0.0, not FT3683G)
+#     asteroids-panel=0 (Honor uses lcdkit panel, not Nothing DSI0 DCS)
+#     adsp=0, audio=0   (Honor uses aw882xx/fs19xx SmartPAs, not TFA9873)
+# - wifi=5 and bluetooth=1 omitted for Build 1B first boot (can be enabled later with --kernel-arg)
+kernel_args = [
+  "offline-legacy-unit-scale=3",
+  "debug=0x14e",
+  "kt_fixed_zones=120",
+  "-no_slto_panic",
+  "use_contiguous_hint=0",
+  "ml-timeout-lock-panic-scale=40",
+  "native-source-storage=1",
+  "native-ufs-root=1",
+  "offline-mobile-graphics-load=1",
+  "offline-mobile-graphics-client=0",
+  "offline-legacy-register=1",
+  "offline-legacy-gop=1",
+  "offline-legacy-pm=1",
+  "offline-legacy-validate=1",
+  "offline-legacy-transfer=1",
+  "offline-legacy-cpu-present=1",
+  "offline-legacy-phase=4",
+  "aks=1",
+  "aks-sls=3",
+  "offline-hid-input=1",
+  "touch-hid=1",
+  "buttons=1",
+  "log=1",
+  "smp=1",
+  "armcpu-spi-ipi=1",
+  "armcpu-self-ipi=1",
+  "data-persist=2",
+  "cpufreq=4",
+  "vsync=120",
+  "disable-watchdogd=1",
+  "lite=1",
+  "dpu-scanout=2",
+  "dpu-linux=1",
+  "dpu-flush=1",
+  "gpu-addon=1",
+  "fb-gpu=1",
+  "gpu-dcvs=1",
+  "gpu-dcvs-min=6",
+  "gpu-dcvs-max=7",
+  "gpu-dcvs-idle=3",
+  "gpu-dcvs-thermal=1",
+  "gpu-dcvs-boost-level=6",
+  "gpu-dcvs-boost-ms=250",
+  "gpu-dcvs-target=75",
+  "gpu-start-ms=0",
+  "gpu-pool-mib=256",
+  "gpu-timeline=1",
+  "no-lc=1",
+  "asteroids-touch=0",
+  "asteroids-panel=0",
+  "adsp=0",
+  "audio=0",
+]
+
+[os_overrides."ios-27.0.1-24A446".payload.display]
+panel_width = 1200
+panel_height = 2640
+
+[os_overrides."ios-27.0.1-24A446".payload.runtime]
+tool = "scripts/build-boot-runtime.py"
+target = "ios27"
+build = "24A446"
+data_gib = 180 # fits well inside Honor 220.91 GiB sda62 beside 15.1 GiB root + 1 GiB log reserve
+skip_setup = true
+trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]
+gpu_addon = true
+wallpapers = []
+
+[os_overrides."ios-27.0.1-24A446".payload.runtime.launchd_job_environment."com.apple.backboardd"]
+NATIVE_METAL_PREFER_SYSMEM_1X = "1"
+NATIVE_METAL_SCANOUT_TWIN_DEFAULT = "1"
+NATIVE_METAL_DROP_HIDDEN_DEFAULT = "3"
+
+[os_overrides."ios-27.0.1-24A446".payload.adt]
+chip_id = "8140"
+root_match_volume_uuid = "634783FE-1961-47A7-959E-C2676F56F57A"
+packed_data_ramdisk = true
+persistent_data = true
+owned_memory_size = "0x130000000"
+
+[os_overrides."ios-27.0.1-24A446".adt.defaults.u32]
+vmm-present = 1
+"kern.maxvnodes" = 78848
+
+[os_overrides."ios-27.0.1-24A446".adt.product.string]
+artwork-device-idiom = "phone"
+artwork-display-gamut = "sRGB"
+artwork-dynamic-displaymode = "0"
+graphics-featureset-class = "APPLE9"
+graphics-featureset-fallbacks = "APPLE8:APPLE7:APPLE6:APPLE5:APPLE4:APPLE3:APPLE3v1:APPLE2:APPLE1:GLES2,0"
+
+[os_overrides."ios-27.0.1-24A446".adt.chosen.u32]
+kernel-ctrr-to-be-enabled = 0

@@ -1,0 +1,9 @@
+# Firmware paths and SHA-256 digests for Honor X9d (MTN-NX1, SM6650 / volcano6).
+# All three Adreno 810 blobs were dumped read-only from the connected MTN-NX1 device
+# and are committed directly under firmware/.
+# Format: path|sha256
+
+# GPU (Adreno 810, gen80300) — live MTN-NX1 firmware
+gen80300_sqe.fw|046f5aea37fd8ec09af247edb07b9266bfecdbf6220ed5b2b56ed988fc6f5d5f
+gen80300_gmu.bin|d7247274128ab7ee717e49a603d3220bb074967175c6593a304db6f49dd3ee19
+gen80300_zap.mbn|489796bcb9bebef36c58826683cbfeaab9012724ad1a9050398068c008dde314
