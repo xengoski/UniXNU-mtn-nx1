@@ -300,7 +300,8 @@ jobs:
             cp -a "$SEED_PATH" "$stage/data-ios27.dbr"
             cp -a "$NATIVE_METAL_OUT/NativeAdrenoMetal.bundle" "$stage/"
           fi
-          (cd "$stage" && find . -type f | sort | xargs shasum -a 256 > SHA256SUMS.txt)
+          (cd "$stage" && find . -type f | sort | xargs shasum -a 256 > "$RUNNER_TEMP/SHA256SUMS.txt")
+          mv "$RUNNER_TEMP/SHA256SUMS.txt" "$stage/SHA256SUMS.txt"
           ls -lh "$stage"
           tar -C "$stage" -czf - . \
             | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:ARTIFACT_PASSPHRASE \

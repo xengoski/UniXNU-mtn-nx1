@@ -33,7 +33,7 @@ namespace {
 constexpr uint64_t kL3Base = 0x17d90000, kRscDrv = 0x17a20000;
 constexpr uint32_t kL3Enable = 0x0, kL3Table = 0x100, kL3Vote = 0x90, kRscTcs = 0xd00;
 constexpr unsigned kDdrTcs = 0, kL3Rows = 40;
-constexpr unsigned kDdrRow[3] = {2, 5, 6};
+constexpr unsigned kDdrRow[3] = {2, 4, 5};
 constexpr uint32_t kChaseLines = 32u << 20 >> 6, kNearLines = 1u << 20 >> 6;
 
 struct MemState {

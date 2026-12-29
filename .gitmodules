@@ -1,7 +1,3 @@
-[submodule "drivers/ShengUfs"]
-	path = drivers/ShengUfs
-	url = https://github.com/rootstockos/NativeUfs.git
-	branch = asteroids
 [submodule "kits/AdrenoFirmware"]
 	path = kits/AdrenoFirmware
 	url = https://github.com/rootstockos/AdrenoFirmware.git

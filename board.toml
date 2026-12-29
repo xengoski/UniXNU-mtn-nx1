@@ -70,7 +70,7 @@ chip_id = "8140"
 unique_chip_id = "required" # passed via --unique-chip-id / UNIXNU_UNIQUE_CHIP_ID secret; never commit
 root_match_volume_uuid = "634783FE-1961-47A7-959E-C2676F56F57A" # iOS 27.0.1 24A446 OS volume
 packed_data_ramdisk = true
-persistent_data = true
+persistent_data = false
 owned_memory_size = "0x130000000" # 4.75 GiB initial XNU window (fits well within 8.74 GiB bank)
 
 [bootimg]
@@ -262,11 +262,11 @@ kernel_args = [
   "offline-hid-input=1",
   "touch-hid=1",
   "buttons=1",
-  "log=1",
+  "log=0",
   "smp=1",
   "armcpu-spi-ipi=1",
   "armcpu-self-ipi=1",
-  "data-persist=2",
+  "data-persist=0",
   "cpufreq=4",
   "vsync=120",
   "disable-watchdogd=1",
@@ -292,6 +292,7 @@ kernel_args = [
   "asteroids-panel=0",
   "adsp=0",
   "audio=0",
+  "native-ufs-ice=1",
 ]
 
 [os_overrides."ios-27.0.1-24A446".payload.display]
@@ -302,7 +303,7 @@ panel_height = 2640
 tool = "scripts/build-boot-runtime.py"
 target = "ios27"
 build = "24A446"
-data_gib = 180 # fits well inside Honor 220.91 GiB sda62 beside 15.1 GiB root + 1 GiB log reserve
+data_gib = 2 # writable sparse in-RAM Data disk (no UFS writes in Path A ICE read-only mode)
 skip_setup = true
 trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]
 gpu_addon = true
@@ -317,7 +318,7 @@ NATIVE_METAL_DROP_HIDDEN_DEFAULT = "3"
 chip_id = "8140"
 root_match_volume_uuid = "634783FE-1961-47A7-959E-C2676F56F57A"
 packed_data_ramdisk = true
-persistent_data = true
+persistent_data = false
 owned_memory_size = "0x130000000"
 
 [os_overrides."ios-27.0.1-24A446".adt.defaults.u32]
@@ -330,6 +331,10 @@ artwork-display-gamut = "sRGB"
 artwork-dynamic-displaymode = "0"
 graphics-featureset-class = "APPLE9"
 graphics-featureset-fallbacks = "APPLE8:APPLE7:APPLE6:APPLE5:APPLE4:APPLE3:APPLE3v1:APPLE2:APPLE1:GLES2,0"
+
+[os_overrides."ios-27.0.1-24A446".adt.product.bytes]
+# Rounded corner radius (~100 px @ 3x) matching Honor X9d 1200x2640 display.
+display-corner-radius = "6400000003000000"
 
 [os_overrides."ios-27.0.1-24A446".adt.chosen.u32]
 kernel-ctrr-to-be-enabled = 0

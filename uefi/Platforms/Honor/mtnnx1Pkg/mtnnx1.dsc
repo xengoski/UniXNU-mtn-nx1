@@ -56,11 +56,11 @@
   gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemManufacturer|"Honor"
   gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemRetailModel|"mtn-nx1"
   gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemModel|"Honor X9d"
-  gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemRetailSku|"MTN-N21"
+  gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemRetailSku|"MTN-NX1"
   gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemBoardModel|"mtn-nx1"
 
   #
-  # Simple Frame Buffer (Visionox rm69220, 1080x2392, video mode; Display_Reserved at 0xE3940000)
+  # Simple Frame Buffer (Honor X9d, 1200x2640, Display_Reserved at 0xE3940000)
   #
   gSiliciumPkgTokenSpaceGuid.PcdFrameBufferWidth|1200
   gSiliciumPkgTokenSpaceGuid.PcdFrameBufferHeight|2640
