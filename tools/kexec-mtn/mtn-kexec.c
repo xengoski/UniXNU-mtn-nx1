@@ -84,15 +84,19 @@ static int setup_linear_drm(void) {
     }
 
     (void)system("stop surfaceflinger >/dev/null 2>&1 || true");
+    (void)system("stop vendor.qti.hardware.display.composer >/dev/null 2>&1 || true");
+    (void)system("stop hal_hndisplayengine_default >/dev/null 2>&1 || true");
     (void)system("stop display-hal >/dev/null 2>&1 || true");
-    usleep(300000);
+    usleep(400000);
 
     int fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
     if (fd < 0) {
         perror("open /dev/dri/card0");
         goto restart_ui;
     }
-    (void)ioctl(fd, DRM_IOCTL_SET_MASTER, 0);
+    if (ioctl(fd, DRM_IOCTL_SET_MASTER, 0) < 0) {
+        perror("DRM_IOCTL_SET_MASTER (warning)");
+    }
 
     struct drm_mode_card_res res;
     memset(&res, 0, sizeof(res));
@@ -271,6 +275,8 @@ static int setup_linear_drm(void) {
 fail_close:
     close(fd);
 restart_ui:
+    (void)system("start vendor.qti.hardware.display.composer >/dev/null 2>&1 || true");
+    (void)system("start hal_hndisplayengine_default >/dev/null 2>&1 || true");
     (void)system("start display-hal >/dev/null 2>&1 || true");
     (void)system("start surfaceflinger >/dev/null 2>&1 || true");
     return -1;
