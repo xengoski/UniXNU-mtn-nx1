@@ -6,6 +6,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <drm/drm.h>
+#include <drm/drm_fourcc.h>
+#include <drm/drm_mode.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -71,6 +75,205 @@ static int backlight_is_off(void) {
     if (n <= 0) return 0;
     buf[n] = '\0';
     return (buf[0] == '0' && (n == 1 || buf[1] == '\n' || buf[1] == '\r'));
+}
+
+static int setup_linear_drm(void) {
+    if (backlight_is_off()) {
+        (void)system("input keyevent 224 >/dev/null 2>&1 || true");
+        usleep(500000);
+    }
+
+    (void)system("stop surfaceflinger >/dev/null 2>&1 || true");
+    (void)system("stop display-hal >/dev/null 2>&1 || true");
+    usleep(300000);
+
+    int fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        perror("open /dev/dri/card0");
+        goto restart_ui;
+    }
+    (void)ioctl(fd, DRM_IOCTL_SET_MASTER, 0);
+
+    struct drm_mode_card_res res;
+    memset(&res, 0, sizeof(res));
+    if (ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0) {
+        perror("DRM_IOCTL_MODE_GETRESOURCES (count)");
+        goto fail_close;
+    }
+    if (res.count_connectors == 0 || res.count_crtcs == 0) {
+        fprintf(stderr, "DRM: no connectors or CRTCs\n");
+        goto fail_close;
+    }
+
+    uint32_t *fb_ids = res.count_fbs ? calloc(res.count_fbs, sizeof(uint32_t)) : NULL;
+    uint32_t *crtc_ids = calloc(res.count_crtcs, sizeof(uint32_t));
+    uint32_t *conn_ids = calloc(res.count_connectors, sizeof(uint32_t));
+    uint32_t *enc_ids = res.count_encoders ? calloc(res.count_encoders, sizeof(uint32_t)) : NULL;
+    if (!crtc_ids || !conn_ids) {
+        fprintf(stderr, "DRM: alloc resources failed\n");
+        free(fb_ids); free(crtc_ids); free(conn_ids); free(enc_ids);
+        goto fail_close;
+    }
+    res.fb_id_ptr = (uintptr_t)fb_ids;
+    res.crtc_id_ptr = (uintptr_t)crtc_ids;
+    res.connector_id_ptr = (uintptr_t)conn_ids;
+    res.encoder_id_ptr = (uintptr_t)enc_ids;
+    if (ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0) {
+        perror("DRM_IOCTL_MODE_GETRESOURCES (data)");
+        free(fb_ids); free(crtc_ids); free(conn_ids); free(enc_ids);
+        goto fail_close;
+    }
+
+    uint32_t chosen_conn = 0;
+    uint32_t chosen_enc = 0;
+    struct drm_mode_modeinfo chosen_mode;
+    memset(&chosen_mode, 0, sizeof(chosen_mode));
+    int found_dsi = 0;
+    int found_any = 0;
+
+    for (uint32_t i = 0; i < res.count_connectors; i++) {
+        struct drm_mode_get_connector conn;
+        memset(&conn, 0, sizeof(conn));
+        conn.connector_id = conn_ids[i];
+        if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) < 0) continue;
+        if (conn.connection != 1 || conn.count_modes == 0) continue;
+
+        struct drm_mode_modeinfo *modes = calloc(conn.count_modes, sizeof(*modes));
+        uint32_t *c_encs = conn.count_encoders ? calloc(conn.count_encoders, sizeof(uint32_t)) : NULL;
+        uint32_t *props = conn.count_props ? calloc(conn.count_props, sizeof(uint32_t)) : NULL;
+        uint64_t *prop_vals = conn.count_props ? calloc(conn.count_props, sizeof(uint64_t)) : NULL;
+        if (!modes) {
+            free(c_encs); free(props); free(prop_vals);
+            continue;
+        }
+        conn.modes_ptr = (uintptr_t)modes;
+        conn.encoders_ptr = (uintptr_t)c_encs;
+        conn.props_ptr = (uintptr_t)props;
+        conn.prop_values_ptr = (uintptr_t)prop_vals;
+        if (ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) == 0 && conn.count_modes > 0) {
+            int is_dsi = (conn.connector_type == DRM_MODE_CONNECTOR_DSI);
+            if (!found_any || (is_dsi && !found_dsi)) {
+                struct drm_mode_modeinfo best = modes[0];
+                int best_score = 0;
+                for (uint32_t m = 0; m < conn.count_modes; m++) {
+                    int score = 0;
+                    if (modes[m].hdisplay == 1200 && modes[m].vdisplay == 2640) {
+                        score = (modes[m].vrefresh == 60) ? 3 : 2;
+                    }
+                    if (score > best_score) {
+                        best_score = score;
+                        best = modes[m];
+                    }
+                }
+                chosen_conn = conn.connector_id;
+                chosen_enc = conn.encoder_id;
+                chosen_mode = best;
+                found_any = 1;
+                if (is_dsi) found_dsi = 1;
+            }
+        }
+        free(modes); free(c_encs); free(props); free(prop_vals);
+        if (found_dsi) break;
+    }
+
+    if (!found_any) {
+        fprintf(stderr, "DRM: no connected display with modes\n");
+        free(fb_ids); free(crtc_ids); free(conn_ids); free(enc_ids);
+        goto fail_close;
+    }
+
+    uint32_t chosen_crtc = 0;
+    if (chosen_enc != 0) {
+        struct drm_mode_get_encoder enc;
+        memset(&enc, 0, sizeof(enc));
+        enc.encoder_id = chosen_enc;
+        if (ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc) == 0) {
+            if (enc.crtc_id != 0) {
+                chosen_crtc = enc.crtc_id;
+            } else {
+                for (uint32_t i = 0; i < res.count_crtcs; i++) {
+                    if (enc.possible_crtcs & (1U << i)) {
+                        chosen_crtc = crtc_ids[i];
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if (chosen_crtc == 0) chosen_crtc = crtc_ids[0];
+    free(fb_ids); free(crtc_ids); free(conn_ids); free(enc_ids);
+
+    struct drm_mode_create_dumb creq;
+    memset(&creq, 0, sizeof(creq));
+    creq.width = chosen_mode.hdisplay;
+    creq.height = chosen_mode.vdisplay;
+    creq.bpp = 32;
+    if (ioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &creq) < 0) {
+        perror("DRM_IOCTL_MODE_CREATE_DUMB");
+        goto fail_close;
+    }
+
+    struct drm_mode_map_dumb mreq;
+    memset(&mreq, 0, sizeof(mreq));
+    mreq.handle = creq.handle;
+    if (ioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &mreq) < 0) {
+        perror("DRM_IOCTL_MODE_MAP_DUMB");
+        goto fail_close;
+    }
+
+    void *map = mmap(NULL, creq.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, mreq.offset);
+    if (map == MAP_FAILED) {
+        perror("mmap dumb fb");
+        goto fail_close;
+    }
+    uint32_t *px = (uint32_t *)map;
+    size_t n_px = (size_t)creq.size / 4;
+    for (size_t i = 0; i < n_px; i++) {
+        px[i] = 0xFF003040U;
+    }
+    munmap(map, creq.size);
+
+    struct drm_mode_fb_cmd2 fbcmd;
+    memset(&fbcmd, 0, sizeof(fbcmd));
+    fbcmd.width = chosen_mode.hdisplay;
+    fbcmd.height = chosen_mode.vdisplay;
+    fbcmd.pixel_format = DRM_FORMAT_XRGB8888;
+    fbcmd.handles[0] = creq.handle;
+    fbcmd.pitches[0] = creq.pitch;
+    fbcmd.offsets[0] = 0;
+    fbcmd.flags = 0;
+    if (ioctl(fd, DRM_IOCTL_MODE_ADDFB2, &fbcmd) < 0) {
+        perror("DRM_IOCTL_MODE_ADDFB2");
+        goto fail_close;
+    }
+
+    struct drm_mode_crtc crtc;
+    memset(&crtc, 0, sizeof(crtc));
+    crtc.set_connectors_ptr = (uintptr_t)&chosen_conn;
+    crtc.count_connectors = 1;
+    crtc.crtc_id = chosen_crtc;
+    crtc.fb_id = fbcmd.fb_id;
+    crtc.mode = chosen_mode;
+    crtc.mode_valid = 1;
+    if (ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &crtc) < 0) {
+        perror("DRM_IOCTL_MODE_SETCRTC");
+        goto fail_close;
+    }
+
+    printf("DRM linear active: crtc=%u conn=%u %ux%u@%u pitch=%u fb=%u\n",
+           chosen_crtc, chosen_conn,
+           chosen_mode.hdisplay, chosen_mode.vdisplay, chosen_mode.vrefresh,
+           creq.pitch, fbcmd.fb_id);
+    fflush(stdout);
+    usleep(150000);
+    return fd;
+
+fail_close:
+    close(fd);
+restart_ui:
+    (void)system("start display-hal >/dev/null 2>&1 || true");
+    (void)system("start surfaceflinger >/dev/null 2>&1 || true");
+    return -1;
 }
 
 static int write_cpu_online(int cpu, const char *val) {
@@ -220,6 +423,7 @@ int main(int argc, char **argv) {
         (void)system("stop media >/dev/null 2>&1 || true");
         (void)system("stop audioserver >/dev/null 2>&1 || true");
 
+        int drm_fd = -1;
         if (blank_display) {
             (void)system("input keyevent 223 >/dev/null 2>&1 || true");
             for (int i = 0; i < 20 && !backlight_is_off(); i++) {
@@ -227,7 +431,15 @@ int main(int argc, char **argv) {
             }
             (void)system("stop surfaceflinger >/dev/null 2>&1 || true");
             usleep(200000);
+        } else {
+            drm_fd = setup_linear_drm();
+            if (drm_fd < 0) {
+                fprintf(stderr, "Linear DRM handoff setup failed; aborting cleanly.\n");
+                return 1;
+            }
+            mode |= 0x10U;
         }
+        (void)drm_fd;
 
         // Allow Adreno kgsl-3d0 (idle_timer = 80 ms) to enter SLUMBER with zero GPU DMA.
         usleep(300000);

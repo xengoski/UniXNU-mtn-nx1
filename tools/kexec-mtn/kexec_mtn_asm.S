@@ -103,7 +103,8 @@ kexec_call_void:
 
 // Position-independent physical-mode trampoline (< 4096 bytes).
 // Args: x0=sg_head_phys, x1=entry_phys, x2=dtb_phys, x3=tramp_phys, x4=l1_phys, x5=mode
-//       mode: 0=full jump, 2=halt after MMU off, 3=halt after copy before br x20.
+//       mode[3:0]: 0=full jump, 2=halt after MMU off, 3=halt after copy before br x20.
+//       mode[4]:   1=paint 0xE3940000, repoint active DPU SSPP, flush CTL0, switch SID 0x1c00 to VA64 bypass.
 // Invoked directly in .text (PXN=0) so TTBR0 identity map (PXN=0) is live before branching to tramp_phys.
 	.align 3
 	.global kexec_trampoline_start
@@ -157,8 +158,168 @@ kexec_trampoline_start:
 	dsb	sy
 	isb
 
-	cmp	x24, #2
+	and	x8, x24, #0xf
+	cmp	x8, #2
 	b.eq	.Lhalt
+
+	// Optional DPU live linear-framebuffer handoff (mode bit 4).
+	// Preserves x19..x24; uses only x8..x18 as scratch.
+	tbz	x24, #4, .Ldpu_skip
+
+	// 1. Paint 0xE3940000 (1200x2640x4 = 0xC15C00 bytes):
+	//    top 200 rows (0xEA600 bytes) bright cyan 0xFF00E5FF, rest dark navy 0xFF0A1428.
+	movz	x10, #0xe394, lsl #16
+	movz	x8, #0xe5ff
+	movk	x8, #0xff00, lsl #16
+	movk	x8, #0xe5ff, lsl #32
+	movk	x8, #0xff00, lsl #48
+	movz	x11, #0xd4c0		// 0xEA600 / 8 = 120000 = 0x1D4C0
+	movk	x11, #0x0001, lsl #16
+.Ldpu_cyan:
+	str	x8, [x10], #8
+	subs	x11, x11, #1
+	b.ne	.Ldpu_cyan
+
+	movz	x8, #0x1428
+	movk	x8, #0xff0a, lsl #16
+	movk	x8, #0x1428, lsl #32
+	movk	x8, #0xff0a, lsl #48
+	movz	x11, #0x56c0		// 0xB2B600 / 8 = 1464000 = 0x1656C0
+	movk	x11, #0x0016, lsl #16
+.Ldpu_navy:
+	str	x8, [x10], #8
+	subs	x11, x11, #1
+	b.ne	.Ldpu_navy
+	dsb	sy
+
+	// 2. Locate DPU apps_smmu context bank for SID 0x1c00.
+	movz	x10, #0x1500, lsl #16
+	ldr	w11, [x10, #0x20]	// IDR0
+	and	w11, w11, #0xff		// NUMSMRG
+	cmp	w11, #128
+	b.ls	.Ldpu_smr_cap_ok
+	mov	w11, #128
+.Ldpu_smr_cap_ok:
+	ldr	w12, [x10, #0x24]	// IDR1
+	ubfx	w12, w12, #28, #3
+	add	w12, w12, #1
+	mov	w13, #1
+	lsl	w12, w13, w12		// NUMPAGENDXB+1 -> pages
+	add	x13, x10, #0x800	// SMR[0]
+	mov	x14, xzr
+	movz	w8, #0x1c00
+	movk	w8, #0x8000, lsl #16	// valid=1, sid=0x1c00
+	movz	w9, #0xffff
+	movk	w9, #0x8000, lsl #16	// mask valid + sid
+.Ldpu_smr_scan:
+	cmp	x14, x11
+	b.hs	.Ldpu_skip
+	ldr	w15, [x13, x14, lsl #2]
+	and	w15, w15, w9
+	cmp	w15, w8
+	b.eq	.Ldpu_smr_found
+	add	x14, x14, #1
+	b	.Ldpu_smr_scan
+
+.Ldpu_smr_found:
+	add	x13, x10, #0xc00	// S2CR[0]
+	ldr	w15, [x13, x14, lsl #2]
+	and	x15, x15, #0xff		// cb_idx
+	add	x16, x12, x15		// pages + cb_idx
+	lsl	x16, x16, #12
+	add	x16, x10, x16		// cb_base
+
+	// Clear CFIE (bit 6) and CFCFG (bit 4) during transition so transient faults don't stall/IRQ.
+	ldr	w9, [x16, #0x00]
+	mov	w8, #0x50
+	bic	w9, w9, w8
+	str	w9, [x16, #0x00]
+	dsb	sy
+
+	// 3. Repoint active SM6650 SSPP(s) to 0xE3940000 (stride 4800 = 0x12C0) and flush CTL0.
+	movz	x17, #0x0ae0, lsl #16
+	mov	w18, wzr		// flush_mask
+	movz	w14, #0xe394, lsl #16	// fb_addr = 0xE3940000
+	movz	w13, #0x12c0		// stride = 4800
+
+	// VIG0: +0x05000, flush bit 0
+	add	x11, x17, #0x5, lsl #12
+	ldr	w9, [x11, #0x14]
+	cbz	w9, .Ldpu_chk_dma0
+	str	w14, [x11, #0x14]
+	str	w13, [x11, #0x24]
+	orr	w18, w18, #0x1
+.Ldpu_chk_dma0:
+	// DMA0: +0x25000, flush bit 11 (0x800)
+	add	x11, x17, #0x25, lsl #12
+	ldr	w9, [x11, #0x14]
+	cbz	w9, .Ldpu_chk_dma1
+	str	w14, [x11, #0x14]
+	str	w13, [x11, #0x24]
+	orr	w18, w18, #0x800
+.Ldpu_chk_dma1:
+	// DMA1: +0x27000, flush bit 12 (0x1000)
+	add	x11, x17, #0x27, lsl #12
+	ldr	w9, [x11, #0x14]
+	cbz	w9, .Ldpu_chk_dma2
+	str	w14, [x11, #0x14]
+	str	w13, [x11, #0x24]
+	orr	w18, w18, #0x1000
+.Ldpu_chk_dma2:
+	// DMA2: +0x29000, flush bit 24 (0x1000000)
+	add	x11, x17, #0x29, lsl #12
+	ldr	w9, [x11, #0x14]
+	cbz	w9, .Ldpu_do_flush
+	str	w14, [x11, #0x14]
+	str	w13, [x11, #0x24]
+	orr	w18, w18, #0x1000000
+.Ldpu_do_flush:
+	cbz	w18, .Ldpu_bypass
+	dsb	sy
+	movz	x11, #0x0ae1, lsl #16
+	movk	x11, #0x6018		// CTL0_FLUSH
+	str	w18, [x11]
+	dsb	sy
+	movz	x12, #0x40, lsl #16	// bounded poll for VSYNC latch
+.Ldpu_flush_poll:
+	ldr	w9, [x11]
+	tst	w9, w18
+	b.eq	.Ldpu_bypass
+	subs	x12, x12, #1
+	b.ne	.Ldpu_flush_poll
+
+	// 4. Switch DPU context bank to VA64 bypass, clear FSR/stall, and flush CB TLB.
+.Ldpu_bypass:
+	str	wzr, [x16, #0x00]	// SCTLR = 0
+	movz	x11, #0x1800
+	add	x11, x10, x11		// CBA2R[0]
+	mov	w9, #1
+	str	w9, [x11, x15, lsl #2]	// VA64 = 1
+	add	x11, x10, #0x1, lsl #12	// CBAR[0]
+	movz	w9, #0x1, lsl #16	// S1_TRANS_S2_BYPASS (0x10000)
+	str	w9, [x11, x15, lsl #2]
+	dsb	sy
+	ldr	w9, [x16, #0x58]	// FSR
+	cbz	w9, .Ldpu_tlbi
+	str	w9, [x16, #0x58]	// W1C FSR
+	tbz	w9, #30, .Ldpu_tlbi	// SS (stalled)
+	mov	w8, #1
+	str	w8, [x16, #0x08]	// RESUME = terminate
+.Ldpu_tlbi:
+	str	wzr, [x16, #0x618]	// TLBIALL
+	dsb	sy
+	str	wzr, [x16, #0x7f0]	// TLBSYNC
+	movz	x12, #0x1, lsl #16	// bounded poll TLBSTATUS.SACTIVE
+.Ldpu_tlbs_poll:
+	ldr	w9, [x16, #0x7f4]
+	tbz	w9, #0, .Ldpu_tlb_done
+	subs	x12, x12, #1
+	b.ne	.Ldpu_tlbs_poll
+.Ldpu_tlb_done:
+	dsb	sy
+	isb
+
+.Ldpu_skip:
 
 	// Wait for pending UFS transfer/task-mgmt doorbells to drain without resetting UFS or ICE.
 	movz	x10, #0x1d8, lsl #16
@@ -274,7 +435,8 @@ kexec_trampoline_start:
 	dsb	sy
 	isb
 
-	cmp	x24, #3
+	and	x8, x24, #0xf
+	cmp	x8, #3
 	b.eq	.Lhalt
 
 	// Standard ARM64 boot protocol entry: x0 = dtb_phys, x1..x3 = 0.

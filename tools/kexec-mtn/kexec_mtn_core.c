@@ -250,10 +250,10 @@ int kexec_mtn_init(void) {
         dtb_off += chunk;
     }
 
-    _printk("kexec_mtn: EL=%llu SCTLR=%llx TCR=%llx MAIR=%llx attr=%d mode=%llu dtb=%llx tramp=%llx l1=%llx data=%u sg=%u rej=%u\n",
+    _printk("kexec_mtn: EL=%llu SCTLR=%llx TCR=%llx MAIR=%llx attr=%d mode=%llx dtb=%llx tramp=%llx l1=%llx data=%u sg=%u rej=%u\n",
             (sr[0] >> 2) & 3, sr[1], sr[2], sr[3], attr_idx, dry_run, DTB_DST, tramp_phys, l1_phys, data_cnt, sg_cnt, rej_cnt);
 
-    if (dry_run == 1) {
+    if ((dry_run & 0xfULL) == 1ULL) {
         for (unsigned int i = 0; i < data_cnt; i++) kfree(data_pages[i]);
         for (unsigned int i = 0; i < sg_cnt; i++) kfree(sg_pages[i]);
         for (unsigned int i = 0; i < rej_cnt; i++) kfree(rej_pages[i]);
