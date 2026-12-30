@@ -207,36 +207,102 @@ kexec_trampoline_start:
 	lsl	w12, w13, w12		// NUMPAGENDXB+1 -> pages
 	add	x13, x10, #0x800	// SMR[0]
 	mov	x14, xzr
-	movz	w8, #0x1c00
-	movk	w8, #0x8000, lsl #16	// valid=1, sid=0x1c00
-	movz	w9, #0xffff
-	movk	w9, #0x8000, lsl #16	// mask valid + sid
+	movz	w18, #0x1c00
 .Ldpu_smr_scan:
 	cmp	x14, x11
 	b.hs	.Ldpu_skip
 	ldr	w15, [x13, x14, lsl #2]
-	and	w15, w15, w9
-	cmp	w15, w8
-	b.eq	.Ldpu_smr_found
+	tbz	w15, #31, .Ldpu_smr_next
+	ubfx	w8, w15, #16, #15	// SMR.MASK
+	eor	w9, w15, w18		// smr ^ 0x1c00
+	and	w9, w9, #0x7fff
+	bic	w9, w9, w8
+	cbz	w9, .Ldpu_smr_found
+.Ldpu_smr_next:
 	add	x14, x14, #1
 	b	.Ldpu_smr_scan
 
 .Ldpu_smr_found:
 	add	x13, x10, #0xc00	// S2CR[0]
 	ldr	w15, [x13, x14, lsl #2]
+	ubfx	w8, w15, #16, #2	// S2CR.TYPE
+	cbnz	w8, .Ldpu_skip		// require TYPE == 0 (translation CB)
 	and	x15, x15, #0xff		// cb_idx
 	add	x16, x12, x15		// pages + cb_idx
 	lsl	x16, x16, #12
 	add	x16, x10, x16		// cb_base
 
-	// Clear CFIE (bit 6) and CFCFG (bit 4) during transition so transient faults don't stall/IRQ.
+	// Clear CFRE (bit 5), CFIE (bit 6), and CFCFG (bit 7) during transition.
 	ldr	w9, [x16, #0x00]
-	mov	w8, #0x50
+	mov	w8, #0xe0
 	bic	w9, w9, w8
 	str	w9, [x16, #0x00]
 	dsb	sy
 
+	// 2b. Map 0xE3940000 1:1 into Linux's live DPU TTBR0 before writing SRC0_ADDR/CTL0_FLUSH
+	//     to eliminate the VSYNC-latch-vs-SCTLR.M=0 translation fault race.
+	tbz	w9, #0, .Ldpu_repoint
+	ldr	w8, [x16, #0x30]	// TCR
+	and	w8, w8, #0x3f		// T0SZ
+	cmp	w8, #25
+	b.lo	.Ldpu_repoint
+	cmp	w8, #32
+	b.hi	.Ldpu_repoint
+	ldr	w8, [x16, #0x20]	// TTBR0 low
+	ldr	w9, [x16, #0x24]	// TTBR0 high (upper 16 bits = ASID)
+	and	x9, x9, #0xffff
+	orr	x8, x8, x9, lsl #32
+	lsr	x8, x8, #12
+	lsl	x8, x8, #12		// 4 KiB-aligned L1 table PA
+	cbz	x8, .Ldpu_repoint
+
+	ldr	x9, [x8, #24]		// L1[3]: 0xC0000000..0xFFFFFFFF
+	cbnz	x9, .Ldpu_pt_l1_present
+	movz	x11, #0x0441		// 1 GiB Normal-NC (MAIR idx 0) RW AF block
+	movk	x11, #0xc000, lsl #16
+	str	x11, [x8, #24]
+	add	x12, x8, #24
+	dc	civac, x12
+	b	.Ldpu_pt_flush
+
+.Ldpu_pt_l1_present:
+	and	x11, x9, #3
+	cmp	x11, #3			// table descriptor to L2?
+	b.ne	.Ldpu_repoint
+	ubfx	x11, x9, #12, #36
+	lsl	x11, x11, #12		// l2_pa
+	mov	x12, #0x11c		// 0xE3800000
+	movz	x14, #0x0441		// 2 MiB block attrs
+	movk	x14, #0xc000, lsl #16	// base 0xC0000000
+.Ldpu_pt_l2_loop:
+	cmp	x12, #0x123		// through 0xE47FFFFF inclusive
+	b.hi	.Ldpu_pt_flush
+	add	x15, x11, x12, lsl #3
+	ldr	x13, [x15]
+	cbnz	x13, .Ldpu_pt_l2_next
+	orr	x13, x14, x12, lsl #21
+	str	x13, [x15]
+	dc	civac, x15
+.Ldpu_pt_l2_next:
+	add	x12, x12, #1
+	b	.Ldpu_pt_l2_loop
+
+.Ldpu_pt_flush:
+	dsb	sy
+	str	wzr, [x16, #0x618]	// TLBIALL
+	dsb	sy
+	str	wzr, [x16, #0x7f0]	// TLBSYNC
+	movz	x12, #0x1, lsl #16
+.Ldpu_pt_tlbs:
+	ldr	w9, [x16, #0x7f4]
+	tbz	w9, #0, .Ldpu_pt_tlbdone
+	subs	x12, x12, #1
+	b.ne	.Ldpu_pt_tlbs
+.Ldpu_pt_tlbdone:
+	dsb	sy
+
 	// 3. Repoint active SM6650 SSPP(s) to 0xE3940000 (stride 4800 = 0x12C0) and flush CTL0.
+.Ldpu_repoint:
 	movz	x17, #0x0ae0, lsl #16
 	mov	w18, wzr		// flush_mask
 	movz	w14, #0xe394, lsl #16	// fb_addr = 0xE3940000
@@ -284,20 +350,25 @@ kexec_trampoline_start:
 .Ldpu_flush_poll:
 	ldr	w9, [x11]
 	tst	w9, w18
-	b.eq	.Ldpu_bypass
+	b.eq	.Ldpu_drain_wait
 	subs	x12, x12, #1
 	b.ne	.Ldpu_flush_poll
 
-	// 4. Switch DPU context bank to VA64 bypass, clear FSR/stall, and flush CB TLB.
+	// Wait ~31.25 ms (cntfrq_el0 >> 5, >1.8 frames @ 60 Hz) so all old-IOVA DMA drains.
+.Ldpu_drain_wait:
+	mrs	x11, cntfrq_el0
+	lsr	x11, x11, #5
+	mrs	x12, cntpct_el0
+	add	x11, x12, x11
+.Ldpu_drain_loop:
+	mrs	x12, cntpct_el0
+	cmp	x12, x11
+	b.lo	.Ldpu_drain_loop
+
+	// 4. Disable DPU context bank translation (keeping Gunyah CBAR/CBA2R untouched),
+	//    clear FSR/stall, and flush CB TLB.
 .Ldpu_bypass:
 	str	wzr, [x16, #0x00]	// SCTLR = 0
-	movz	x11, #0x1800
-	add	x11, x10, x11		// CBA2R[0]
-	mov	w9, #1
-	str	w9, [x11, x15, lsl #2]	// VA64 = 1
-	add	x11, x10, #0x1, lsl #12	// CBAR[0]
-	movz	w9, #0x1, lsl #16	// S1_TRANS_S2_BYPASS (0x10000)
-	str	w9, [x11, x15, lsl #2]
 	dsb	sy
 	ldr	w9, [x16, #0x58]	// FSR
 	cbz	w9, .Ldpu_tlbi
