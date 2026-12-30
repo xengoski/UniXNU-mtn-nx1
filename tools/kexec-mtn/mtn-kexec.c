@@ -62,6 +62,17 @@ static int wlan0_is_up(void) {
     return (strncmp(buf, "up", 2) == 0);
 }
 
+static int backlight_is_off(void) {
+    int fd = open("/sys/class/backlight/panel0-backlight/actual_brightness", O_RDONLY);
+    if (fd < 0) return 0;
+    char buf[32];
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    buf[n] = '\0';
+    return (buf[0] == '0' && (n == 1 || buf[1] == '\n' || buf[1] == '\r'));
+}
+
 static int write_cpu_online(int cpu, const char *val) {
     char path[64];
     snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/online", cpu);
@@ -86,6 +97,7 @@ static void print_cpu_online(void) {
 
 int main(int argc, char **argv) {
     int dry_run = 0;
+    int stage = 3;
     int blank_display = 0;
     char *img_path = NULL;
     char *dtb_path = NULL;
@@ -95,19 +107,36 @@ int main(int argc, char **argv) {
             dry_run = 1;
         } else if (strcmp(argv[i], "--blank-display") == 0) {
             blank_display = 1;
+        } else if (strcmp(argv[i], "--stage") == 0 && i + 1 < argc) {
+            stage = atoi(argv[++i]);
+            if (stage < 1 || stage > 3) {
+                fprintf(stderr, "Invalid --stage value (must be 1, 2, or 3)\n");
+                return 1;
+            }
         } else if (!img_path) {
             img_path = argv[i];
         } else if (!dtb_path) {
             dtb_path = argv[i];
         } else {
-            fprintf(stderr, "Usage: %s [--dry-run] [--blank-display] <Image> <dtb>\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--dry-run] [--blank-display] [--stage 1|2|3] <Image> <dtb>\n", argv[0]);
             return 1;
         }
     }
 
     if (!img_path || !dtb_path) {
-        fprintf(stderr, "Usage: %s [--dry-run] [--blank-display] <Image> <dtb>\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--dry-run] [--blank-display] [--stage 1|2|3] <Image> <dtb>\n", argv[0]);
         return 1;
+    }
+
+    unsigned mode = 0;
+    if (dry_run) {
+        mode = 1;
+    } else if (stage == 1) {
+        mode = 2;
+    } else if (stage == 2) {
+        mode = 3;
+    } else {
+        mode = 0;
     }
 
     int img_fd = open(img_path, O_RDONLY);
@@ -193,8 +222,11 @@ int main(int argc, char **argv) {
 
         if (blank_display) {
             (void)system("input keyevent 223 >/dev/null 2>&1 || true");
-            usleep(500000);
+            for (int i = 0; i < 20 && !backlight_is_off(); i++) {
+                usleep(100000);
+            }
             (void)system("stop surfaceflinger >/dev/null 2>&1 || true");
+            usleep(200000);
         }
 
         // Allow Adreno kgsl-3d0 (idle_timer = 80 ms) to enter SLUMBER with zero GPU DMA.
@@ -248,7 +280,7 @@ int main(int argc, char **argv) {
              (unsigned long)(uintptr_t)dtb,
              (unsigned long)dtb_len,
              (unsigned long)smp_stop,
-             (unsigned)dry_run);
+             mode);
 
     if (!dry_run) {
         fflush(stdout);

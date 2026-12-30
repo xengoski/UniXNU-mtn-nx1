@@ -16,7 +16,7 @@ extern void kexec_read_sysregs(u64 out[6]);
 extern void kexec_dcache_clean_poc(u64 start, u64 len);
 extern void kexec_icache_inval_all(void);
 extern void kexec_call_void(void *fn);
-extern void kexec_trampoline_start(u64 sg_head_phys, u64 entry_phys, u64 dtb_phys, u64 tramp_phys, u64 l1_phys);
+extern void kexec_trampoline_start(u64 sg_head_phys, u64 entry_phys, u64 dtb_phys, u64 tramp_phys, u64 l1_phys, u64 mode);
 extern char kexec_trampoline_end[];
 
 #define IMG_DST     0xA8000000ULL
@@ -250,10 +250,10 @@ int kexec_mtn_init(void) {
         dtb_off += chunk;
     }
 
-    _printk("kexec_mtn: EL=%llu SCTLR=%llx TCR=%llx MAIR=%llx attr=%d dtb=%llx tramp=%llx l1=%llx data=%u sg=%u rej=%u\n",
-            (sr[0] >> 2) & 3, sr[1], sr[2], sr[3], attr_idx, DTB_DST, tramp_phys, l1_phys, data_cnt, sg_cnt, rej_cnt);
+    _printk("kexec_mtn: EL=%llu SCTLR=%llx TCR=%llx MAIR=%llx attr=%d mode=%llu dtb=%llx tramp=%llx l1=%llx data=%u sg=%u rej=%u\n",
+            (sr[0] >> 2) & 3, sr[1], sr[2], sr[3], attr_idx, dry_run, DTB_DST, tramp_phys, l1_phys, data_cnt, sg_cnt, rej_cnt);
 
-    if (dry_run != 0) {
+    if (dry_run == 1) {
         for (unsigned int i = 0; i < data_cnt; i++) kfree(data_pages[i]);
         for (unsigned int i = 0; i < sg_cnt; i++) kfree(sg_pages[i]);
         for (unsigned int i = 0; i < rej_cnt; i++) kfree(rej_pages[i]);
@@ -272,7 +272,7 @@ int kexec_mtn_init(void) {
 
     if (smp_stop_va != 0) kexec_call_void((void *)smp_stop_va);
 
-    kexec_trampoline_start(sg_head_phys, IMG_DST, DTB_DST, tramp_phys, l1_phys);
+    kexec_trampoline_start(sg_head_phys, IMG_DST, DTB_DST, tramp_phys, l1_phys, dry_run);
     return 0;
 
 fail:

@@ -102,7 +102,8 @@ kexec_call_void:
 	.size kexec_call_void, . - kexec_call_void
 
 // Position-independent physical-mode trampoline (< 4096 bytes).
-// Args: x0=sg_head_phys, x1=entry_phys, x2=dtb_phys, x3=tramp_phys, x4=l1_phys
+// Args: x0=sg_head_phys, x1=entry_phys, x2=dtb_phys, x3=tramp_phys, x4=l1_phys, x5=mode
+//       mode: 0=full jump, 2=halt after MMU off, 3=halt after copy before br x20.
 // Invoked directly in .text (PXN=0) so TTBR0 identity map (PXN=0) is live before branching to tramp_phys.
 	.align 3
 	.global kexec_trampoline_start
@@ -113,6 +114,7 @@ kexec_trampoline_start:
 	mov	x21, x2			// dtb_phys   (0xB1000000)
 	mov	x22, x3			// tramp_phys
 	mov	x23, x4			// l1_phys
+	mov	x24, x5			// mode
 
 	// Mask all interrupts and disable GICv3 Group-1 CPU signaling.
 	msr	daifset, #0xf
@@ -154,6 +156,9 @@ kexec_trampoline_start:
 	tlbi	vmalle1
 	dsb	sy
 	isb
+
+	cmp	x24, #2
+	b.eq	.Lhalt
 
 	// Wait for pending UFS transfer/task-mgmt doorbells to drain without resetting UFS or ICE.
 	movz	x10, #0x1d8, lsl #16
@@ -269,12 +274,19 @@ kexec_trampoline_start:
 	dsb	sy
 	isb
 
+	cmp	x24, #3
+	b.eq	.Lhalt
+
 	// Standard ARM64 boot protocol entry: x0 = dtb_phys, x1..x3 = 0.
 	mov	x0, x21
 	mov	x1, xzr
 	mov	x2, xzr
 	mov	x3, xzr
 	br	x20
+
+.Lhalt:
+	wfi
+	b	.Lhalt
 
 	.align 3
 	.global kexec_trampoline_end
