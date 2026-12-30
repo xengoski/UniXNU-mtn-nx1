@@ -147,6 +147,63 @@ kexec_trampoline_start:
 	br	x9
 
 .Lphys:
+	// First clear SCTLR_EL1.C so no new dirty lines allocate during the flush.
+	mrs	x8, sctlr_el1
+	bic	x8, x8, #0x4
+	msr	sctlr_el1, x8
+	isb
+
+	// CCIDX-aware all-level data cache clean+invalidate to PoC before MMU off.
+	// Preserves x19..x24; uses x0, x1, x8..x18 as scratch.
+	mrs	x1, S3_0_C0_C7_2	// ID_AA64MMFR2_EL1
+	ubfx	x1, x1, #20, #4		// CCIDX
+	mrs	x8, clidr_el1
+	ubfx	x9, x8, #24, #3		// LoC
+	cbz	x9, .Lcf_done
+	lsl	x9, x9, #1		// LoC << 1
+	mov	x10, xzr		// level << 1
+.Lcf_level:
+	cmp	x10, x9
+	b.hs	.Lcf_done
+	add	x11, x10, x10, lsr #1	// 3 * level
+	lsr	x11, x8, x11
+	and	x11, x11, #7		// Ctype
+	cmp	x11, #2
+	b.lt	.Lcf_next_level
+	msr	csselr_el1, x10
+	isb
+	mrs	x12, ccsidr_el1
+	and	x13, x12, #7
+	add	x13, x13, #4		// line_shift
+	cbnz	x1, .Lcf_ccidx
+	ubfx	x14, x12, #3, #10	// max_way (CCIDX=0)
+	ubfx	x15, x12, #13, #15	// max_set (CCIDX=0)
+	b	.Lcf_geom_ok
+.Lcf_ccidx:
+	ubfx	x14, x12, #3, #21	// max_way (CCIDX=1)
+	ubfx	x15, x12, #32, #24	// max_set (CCIDX=1)
+.Lcf_geom_ok:
+	clz	w16, w14		// way_shift
+	mov	x17, x15		// set
+.Lcf_set:
+	mov	x18, x14		// way
+.Lcf_way:
+	lsl	w0, w18, w16
+	lsl	w11, w17, w13
+	orr	w0, w0, w11
+	orr	w0, w0, w10
+	dc	cisw, x0
+	subs	x18, x18, #1
+	b.ge	.Lcf_way
+	subs	x17, x17, #1
+	b.ge	.Lcf_set
+.Lcf_next_level:
+	add	x10, x10, #2
+	b	.Lcf_level
+.Lcf_done:
+	dsb	sy
+	isb
+
 	// Turn off MMU, caches, alignment, WXN, PAC, MTE, and tag checks at EL1.
 	mrs	x8, sctlr_el1
 	movz	x9, #0x301f
@@ -570,7 +627,7 @@ kexec_trampoline_start:
 	br	x20
 
 .Lhalt:
-	wfi
+	yield
 	b	.Lhalt
 
 	.align 3
