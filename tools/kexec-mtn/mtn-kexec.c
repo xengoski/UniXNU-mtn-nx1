@@ -51,10 +51,15 @@ static void write_sysfs(const char *path, const char *val) {
     close(fd);
 }
 
-static void unbind_dev(const char *drv, const char *dev) {
-    char path[256];
-    snprintf(path, sizeof(path), "/sys/bus/platform/drivers/%s/unbind", drv);
-    write_sysfs(path, dev);
+static int wlan0_is_up(void) {
+    int fd = open("/sys/class/net/wlan0/operstate", O_RDONLY);
+    if (fd < 0) return 0;
+    char buf[32];
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    buf[n] = '\0';
+    return (strncmp(buf, "up", 2) == 0);
 }
 
 static int write_cpu_online(int cpu, const char *val) {
@@ -172,30 +177,28 @@ int main(int argc, char **argv) {
             return 1;
         }
 
-        // Disable radios cleanly before unbinding DMA masters.
+        // Disable radios cleanly via Android framework so Wi-Fi/BT/data halt DMA gracefully.
         (void)system("svc wifi disable >/dev/null 2>&1 || true");
         (void)system("svc bluetooth disable >/dev/null 2>&1 || true");
         (void)system("svc data disable >/dev/null 2>&1 || true");
-        usleep(200000);
+        for (int i = 0; i < 25 && wlan0_is_up(); i++) {
+            usleep(100000);
+        }
 
-        // Unbind active non-UFS, non-display DMA masters (keep remoteproc/ipa intact to avoid SSR).
-        unbind_dev("icnss2", "17110040.qcom,wcn6750");
-        unbind_dev("kgsl-3d", "3d00000.qcom,kgsl-3d0");
-        unbind_dev("adreno-gen8-gmu", "3d37000.qcom,gmu");
-        unbind_dev("msm_vidc_v4l2", "aa00000.qcom,vidc");
-        unbind_dev("cam_icp", "soc:qcom,cam-icp");
-        unbind_dev("cam_isp", "soc:qcom,cam-isp");
-        unbind_dev("qce", "1de0000.qcedev");
-        unbind_dev("uaudio-qmi", "soc:usb_audio_qmi_dev");
-        unbind_dev("coresight-tmc", "10048000.tmc");
-        unbind_dev("coresight-tmc", "1004f000.tmc");
+        // Stop camera/media/audio userspace services (best-effort).
+        (void)system("stop cameraserver >/dev/null 2>&1 || true");
+        (void)system("stop vendor.camera-provider >/dev/null 2>&1 || true");
+        (void)system("stop media >/dev/null 2>&1 || true");
+        (void)system("stop audioserver >/dev/null 2>&1 || true");
 
         if (blank_display) {
+            (void)system("input keyevent 223 >/dev/null 2>&1 || true");
+            usleep(500000);
             (void)system("stop surfaceflinger >/dev/null 2>&1 || true");
-            write_sysfs("/sys/class/graphics/fb0/blank", "4");
-            usleep(100000);
-            unbind_dev("msm_drm", "ae00000.qcom,mdss_mdp");
         }
+
+        // Allow Adreno kgsl-3d0 (idle_timer = 80 ms) to enter SLUMBER with zero GPU DMA.
+        usleep(300000);
 
         // Disable core_ctl so all secondary CPUs can be taken offline cleanly.
         const int ctl_cpus[] = {0, 4, 7};
