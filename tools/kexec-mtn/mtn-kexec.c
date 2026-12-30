@@ -43,6 +43,20 @@ static void touch_pages(const void *ptr, size_t len) {
     (void)sink;
 }
 
+static void write_sysfs(const char *path, const char *val) {
+    int fd = open(path, O_WRONLY);
+    if (fd < 0) return;
+    ssize_t unused = write(fd, val, strlen(val));
+    (void)unused;
+    close(fd);
+}
+
+static void unbind_dev(const char *drv, const char *dev) {
+    char path[256];
+    snprintf(path, sizeof(path), "/sys/bus/platform/drivers/%s/unbind", drv);
+    write_sysfs(path, dev);
+}
+
 static int write_cpu_online(int cpu, const char *val) {
     char path[64];
     snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/online", cpu);
@@ -67,24 +81,27 @@ static void print_cpu_online(void) {
 
 int main(int argc, char **argv) {
     int dry_run = 0;
+    int blank_display = 0;
     char *img_path = NULL;
     char *dtb_path = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--dry-run") == 0) {
             dry_run = 1;
+        } else if (strcmp(argv[i], "--blank-display") == 0) {
+            blank_display = 1;
         } else if (!img_path) {
             img_path = argv[i];
         } else if (!dtb_path) {
             dtb_path = argv[i];
         } else {
-            fprintf(stderr, "Usage: %s [--dry-run] <Image> <dtb>\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--dry-run] [--blank-display] <Image> <dtb>\n", argv[0]);
             return 1;
         }
     }
 
     if (!img_path || !dtb_path) {
-        fprintf(stderr, "Usage: %s [--dry-run] <Image> <dtb>\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--dry-run] [--blank-display] <Image> <dtb>\n", argv[0]);
         return 1;
     }
 
@@ -155,6 +172,41 @@ int main(int argc, char **argv) {
             return 1;
         }
 
+        // Disable radios cleanly before unbinding DMA masters.
+        (void)system("svc wifi disable >/dev/null 2>&1 || true");
+        (void)system("svc bluetooth disable >/dev/null 2>&1 || true");
+        (void)system("svc data disable >/dev/null 2>&1 || true");
+        usleep(200000);
+
+        // Unbind active non-UFS, non-display DMA masters (keep remoteproc/ipa intact to avoid SSR).
+        unbind_dev("icnss2", "17110040.qcom,wcn6750");
+        unbind_dev("kgsl-3d", "3d00000.qcom,kgsl-3d0");
+        unbind_dev("adreno-gen8-gmu", "3d37000.qcom,gmu");
+        unbind_dev("msm_vidc_v4l2", "aa00000.qcom,vidc");
+        unbind_dev("cam_icp", "soc:qcom,cam-icp");
+        unbind_dev("cam_isp", "soc:qcom,cam-isp");
+        unbind_dev("qce", "1de0000.qcedev");
+        unbind_dev("uaudio-qmi", "soc:usb_audio_qmi_dev");
+        unbind_dev("coresight-tmc", "10048000.tmc");
+        unbind_dev("coresight-tmc", "1004f000.tmc");
+
+        if (blank_display) {
+            (void)system("stop surfaceflinger >/dev/null 2>&1 || true");
+            write_sysfs("/sys/class/graphics/fb0/blank", "4");
+            usleep(100000);
+            unbind_dev("msm_drm", "ae00000.qcom,mdss_mdp");
+        }
+
+        // Disable core_ctl so all secondary CPUs can be taken offline cleanly.
+        const int ctl_cpus[] = {0, 4, 7};
+        for (size_t i = 0; i < sizeof(ctl_cpus) / sizeof(ctl_cpus[0]); i++) {
+            char path[128];
+            snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/core_ctl/enable", ctl_cpus[i]);
+            write_sysfs(path, "0");
+            snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/core_ctl/min_cpus", ctl_cpus[i]);
+            write_sysfs(path, "0");
+        }
+
         cpu_set_t set;
         CPU_ZERO(&set);
         CPU_SET(0, &set);
@@ -163,12 +215,16 @@ int main(int argc, char **argv) {
             return 1;
         }
 
-        for (int cpu = 1; cpu <= 7; cpu++) {
-            write_cpu_online(cpu, "0");
+        for (int pass = 0; pass < 3; pass++) {
+            for (int cpu = 1; cpu <= 7; cpu++) {
+                write_cpu_online(cpu, "0");
+            }
+            usleep(50000);
         }
 
-        usleep(100000);
+        usleep(50000);
         print_cpu_online();
+        fflush(stdout);
     }
 
     const char *ko_path = getenv("MTN_KO");
@@ -190,6 +246,14 @@ int main(int argc, char **argv) {
              (unsigned long)dtb_len,
              (unsigned long)smp_stop,
              (unsigned)dry_run);
+
+    if (!dry_run) {
+        fflush(stdout);
+        sync();
+        // Detach USB gadget right before handover so dwc3 stops issuing DMA.
+        write_sysfs("/config/usb_gadget/g1/UDC", "");
+        usleep(50000);
+    }
 
     long ret = syscall(__NR_finit_module, ko_fd, param, 0);
     close(ko_fd);

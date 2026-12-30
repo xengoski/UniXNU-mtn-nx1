@@ -110,7 +110,7 @@ kexec_call_void:
 kexec_trampoline_start:
 	mov	x19, x0			// sg_head_phys
 	mov	x20, x1			// entry_phys (0xA8000000)
-	mov	x21, x2			// dtb_phys   (0xB7000000)
+	mov	x21, x2			// dtb_phys   (0xB1000000)
 	mov	x22, x3			// tramp_phys
 	mov	x23, x4			// l1_phys
 
@@ -154,6 +154,47 @@ kexec_trampoline_start:
 	tlbi	vmalle1
 	dsb	sy
 	isb
+
+	// Wait for pending UFS transfer/task-mgmt doorbells to drain without resetting UFS or ICE.
+	movz	x10, #0x1d8, lsl #16
+	movk	x10, #0x4000
+	movz	x13, #0x20, lsl #16
+.Lufs_wait:
+	ldr	w11, [x10, #0x58]	// UTRLDBR
+	ldr	w12, [x10, #0x78]	// UTMRLDBR
+	orr	w11, w11, w12
+	cbz	w11, .Lufs_idle
+	subs	x13, x13, #1
+	b.ne	.Lufs_wait
+.Lufs_idle:
+
+	// Clear stale Linux apps_smmu SMR entry for UFS stream 0x60 so next OS can claim it cleanly.
+	movz	x10, #0x1500, lsl #16
+	ldr	w11, [x10, #0x20]	// IDR0
+	and	w11, w11, #0xff		// NUMSMRG
+	cmp	w11, #128
+	b.ls	.Lsmr_cap_ok
+	mov	w11, #128
+.Lsmr_cap_ok:
+	mov	x12, xzr
+	add	x13, x10, #0x800	// SMR[0]
+	movz	w14, #0x0060
+	movk	w14, #0x8000, lsl #16	// valid=1, sid=0x0060
+	movz	w8, #0xffff
+	movk	w8, #0x8000, lsl #16	// mask valid bit + sid
+.Lsmr_loop:
+	cmp	x12, x11
+	b.hs	.Lsmr_done
+	ldr	w9, [x13, x12, lsl #2]
+	and	w9, w9, w8
+	cmp	w9, w14
+	b.ne	.Lsmr_next
+	str	wzr, [x13, x12, lsl #2]
+	dsb	sy
+.Lsmr_next:
+	add	x12, x12, #1
+	b	.Lsmr_loop
+.Lsmr_done:
 
 	// Read data cache line size (bytes) into x15, mask into x16.
 	mrs	x14, ctr_el0

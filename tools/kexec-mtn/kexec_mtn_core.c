@@ -20,13 +20,15 @@ extern void kexec_trampoline_start(u64 sg_head_phys, u64 entry_phys, u64 dtb_phy
 extern char kexec_trampoline_end[];
 
 #define IMG_DST     0xA8000000ULL
-#define DTB_DST     0xB7000000ULL
+#define DTB_DST     0xB1000000ULL
 #define AVOID_START 0xA7000000ULL
-#define AVOID_END   0xB8000000ULL
+#define AVOID_END   0xD4000000ULL
+#define DISP_START  0xE3940000ULL
+#define DISP_END    0xE6440000ULL
 #define GFP_KERNEL  0xcc0U
 #define MAX_IMG     0x0F000000ULL
 #define MAX_DTB     0x00F00000ULL
-#define MAX_REJECT  65536U
+#define MAX_REJECT  131072U
 
 static void my_memcpy(void *dst, const void *src, size_t n) {
     u8 *d = (u8 *)dst;
@@ -69,7 +71,9 @@ static void *alloc_safe_page(void **rej_pages, unsigned int *rej_cnt) {
         u64 par = kexec_va_to_pa((u64)va);
         if (par & 1ULL) { kfree(va); return 0; }
         u64 pa = par & 0x0000fffffffff000ULL;
-        if (((u64)va & 0xfffULL) != 0 || (pa >= AVOID_START && pa < AVOID_END)) {
+        if (((u64)va & 0xfffULL) != 0 ||
+            (pa >= AVOID_START && pa < AVOID_END) ||
+            (pa >= DISP_START && pa < DISP_END)) {
             if (*rej_cnt >= MAX_REJECT) { kfree(va); return 0; }
             rej_pages[(*rej_cnt)++] = va;
             continue;
@@ -246,8 +250,8 @@ int kexec_mtn_init(void) {
         dtb_off += chunk;
     }
 
-    _printk("kexec_mtn: EL=%llu SCTLR=%llx TCR=%llx MAIR=%llx attr=%d tramp=%llx l1=%llx data=%u sg=%u rej=%u\n",
-            (sr[0] >> 2) & 3, sr[1], sr[2], sr[3], attr_idx, tramp_phys, l1_phys, data_cnt, sg_cnt, rej_cnt);
+    _printk("kexec_mtn: EL=%llu SCTLR=%llx TCR=%llx MAIR=%llx attr=%d dtb=%llx tramp=%llx l1=%llx data=%u sg=%u rej=%u\n",
+            (sr[0] >> 2) & 3, sr[1], sr[2], sr[3], attr_idx, DTB_DST, tramp_phys, l1_phys, data_cnt, sg_cnt, rej_cnt);
 
     if (dry_run != 0) {
         for (unsigned int i = 0; i < data_cnt; i++) kfree(data_pages[i]);
