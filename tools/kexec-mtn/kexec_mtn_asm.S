@@ -256,13 +256,16 @@ kexec_trampoline_start:
 	lsl	x8, x8, #12		// 4 KiB-aligned L1 table PA
 	cbz	x8, .Ldpu_repoint
 
+	add	x12, x8, #24
+	dc	civac, x12
+	dsb	sy
 	ldr	x9, [x8, #24]		// L1[3]: 0xC0000000..0xFFFFFFFF
 	cbnz	x9, .Ldpu_pt_l1_present
 	movz	x11, #0x0441		// 1 GiB Normal-NC (MAIR idx 0) RW AF block
 	movk	x11, #0xc000, lsl #16
 	str	x11, [x8, #24]
-	add	x12, x8, #24
-	dc	civac, x12
+	dsb	sy
+	dc	ivac, x12
 	b	.Ldpu_pt_flush
 
 .Ldpu_pt_l1_present:
@@ -278,11 +281,14 @@ kexec_trampoline_start:
 	cmp	x12, #0x123		// through 0xE47FFFFF inclusive
 	b.hi	.Ldpu_pt_flush
 	add	x15, x11, x12, lsl #3
+	dc	civac, x15
+	dsb	sy
 	ldr	x13, [x15]
 	cbnz	x13, .Ldpu_pt_l2_next
 	orr	x13, x14, x12, lsl #21
 	str	x13, [x15]
-	dc	civac, x15
+	dsb	sy
+	dc	ivac, x15
 .Ldpu_pt_l2_next:
 	add	x12, x12, #1
 	b	.Ldpu_pt_l2_loop
@@ -301,43 +307,83 @@ kexec_trampoline_start:
 .Ldpu_pt_tlbdone:
 	dsb	sy
 
-	// 3. Repoint active SM6650 SSPP(s) to 0xE3940000 (stride 4800 = 0x12C0) and flush CTL0.
+	// 3. Repoint active SM6650 SSPP(s) (per CTL0_FETCH_PIPE_ACTIVE) to 0xE3940000
+	//    with stride 4800 (0x12C0), zeroing SRC1..3/YSTR1, and flush CTL0.
 .Ldpu_repoint:
 	movz	x17, #0x0ae0, lsl #16
 	mov	w18, wzr		// flush_mask
 	movz	w14, #0xe394, lsl #16	// fb_addr = 0xE3940000
 	movz	w13, #0x12c0		// stride = 4800
+	movz	x11, #0x0ae1, lsl #16
+	movk	x11, #0x60fc		// CTL0_FETCH_PIPE_ACTIVE
+	ldr	w15, [x11]
 
-	// VIG0: +0x05000, flush bit 0
+	// VIG0: +0x05000, FPIPE_ACT bit 16, flush bit 0
 	add	x11, x17, #0x5, lsl #12
+	cbz	w15, .Ldpu_vig0_fb
+	tbz	w15, #16, .Ldpu_chk_dma0
+	b	.Ldpu_vig0_set
+.Ldpu_vig0_fb:
 	ldr	w9, [x11, #0x14]
 	cbz	w9, .Ldpu_chk_dma0
+.Ldpu_vig0_set:
 	str	w14, [x11, #0x14]
+	str	wzr, [x11, #0x18]
+	str	wzr, [x11, #0x1c]
+	str	wzr, [x11, #0x20]
 	str	w13, [x11, #0x24]
+	str	wzr, [x11, #0x28]
 	orr	w18, w18, #0x1
 .Ldpu_chk_dma0:
-	// DMA0: +0x25000, flush bit 11 (0x800)
+	// DMA0: +0x25000, FPIPE_ACT bit 0, flush bit 11 (0x800)
 	add	x11, x17, #0x25, lsl #12
+	cbz	w15, .Ldpu_dma0_fb
+	tbz	w15, #0, .Ldpu_chk_dma1
+	b	.Ldpu_dma0_set
+.Ldpu_dma0_fb:
 	ldr	w9, [x11, #0x14]
 	cbz	w9, .Ldpu_chk_dma1
+.Ldpu_dma0_set:
 	str	w14, [x11, #0x14]
+	str	wzr, [x11, #0x18]
+	str	wzr, [x11, #0x1c]
+	str	wzr, [x11, #0x20]
 	str	w13, [x11, #0x24]
+	str	wzr, [x11, #0x28]
 	orr	w18, w18, #0x800
 .Ldpu_chk_dma1:
-	// DMA1: +0x27000, flush bit 12 (0x1000)
+	// DMA1: +0x27000, FPIPE_ACT bit 1, flush bit 12 (0x1000)
 	add	x11, x17, #0x27, lsl #12
+	cbz	w15, .Ldpu_dma1_fb
+	tbz	w15, #1, .Ldpu_chk_dma2
+	b	.Ldpu_dma1_set
+.Ldpu_dma1_fb:
 	ldr	w9, [x11, #0x14]
 	cbz	w9, .Ldpu_chk_dma2
+.Ldpu_dma1_set:
 	str	w14, [x11, #0x14]
+	str	wzr, [x11, #0x18]
+	str	wzr, [x11, #0x1c]
+	str	wzr, [x11, #0x20]
 	str	w13, [x11, #0x24]
+	str	wzr, [x11, #0x28]
 	orr	w18, w18, #0x1000
 .Ldpu_chk_dma2:
-	// DMA2: +0x29000, flush bit 24 (0x1000000)
+	// DMA2: +0x29000, FPIPE_ACT bit 2, flush bit 24 (0x1000000)
 	add	x11, x17, #0x29, lsl #12
+	cbz	w15, .Ldpu_dma2_fb
+	tbz	w15, #2, .Ldpu_do_flush
+	b	.Ldpu_dma2_set
+.Ldpu_dma2_fb:
 	ldr	w9, [x11, #0x14]
 	cbz	w9, .Ldpu_do_flush
+.Ldpu_dma2_set:
 	str	w14, [x11, #0x14]
+	str	wzr, [x11, #0x18]
+	str	wzr, [x11, #0x1c]
+	str	wzr, [x11, #0x20]
 	str	w13, [x11, #0x24]
+	str	wzr, [x11, #0x28]
 	orr	w18, w18, #0x1000000
 .Ldpu_do_flush:
 	cbz	w18, .Ldpu_bypass
@@ -353,6 +399,7 @@ kexec_trampoline_start:
 	b.eq	.Ldpu_drain_wait
 	subs	x12, x12, #1
 	b.ne	.Ldpu_flush_poll
+	b	.Ldpu_skip		// timeout: keep SCTLR.M=1 rather than faulting on old IOVA
 
 	// Wait ~31.25 ms (cntfrq_el0 >> 5, >1.8 frames @ 60 Hz) so all old-IOVA DMA drains.
 .Ldpu_drain_wait:
@@ -365,10 +412,13 @@ kexec_trampoline_start:
 	cmp	x12, x11
 	b.lo	.Ldpu_drain_loop
 
-	// 4. Disable DPU context bank translation (keeping Gunyah CBAR/CBA2R untouched),
-	//    clear FSR/stall, and flush CB TLB.
+	// 4. Disable DPU context bank translation (preserving Qualcomm bypass SCTLR bits
+	//    and Gunyah CBAR/CBA2R), clear FSR/stall, and flush CB TLB.
 .Ldpu_bypass:
-	str	wzr, [x16, #0x00]	// SCTLR = 0
+	ldr	w9, [x16, #0x00]
+	mov	w8, #0xe1		// clear M | CFRE | CFIE | CFCFG
+	bic	w9, w9, w8
+	str	w9, [x16, #0x00]
 	dsb	sy
 	ldr	w9, [x16, #0x58]	// FSR
 	cbz	w9, .Ldpu_tlbi

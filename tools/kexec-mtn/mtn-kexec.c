@@ -67,7 +67,7 @@ static int wlan0_is_up(void) {
 }
 
 static int backlight_is_off(void) {
-    int fd = open("/sys/class/backlight/panel0-backlight/actual_brightness", O_RDONLY);
+    int fd = open("/sys/class/backlight/panel0-backlight/brightness", O_RDONLY);
     if (fd < 0) return 0;
     char buf[32];
     ssize_t n = read(fd, buf, sizeof(buf) - 1);
@@ -423,11 +423,13 @@ int main(int argc, char **argv) {
             usleep(100000);
         }
 
-        // Stop camera/media/audio userspace services (best-effort).
+        // Stop camera/media/audio userspace services and touch SPI daemon (best-effort).
         (void)system("stop cameraserver >/dev/null 2>&1 || true");
         (void)system("stop vendor.camera-provider >/dev/null 2>&1 || true");
         (void)system("stop media >/dev/null 2>&1 || true");
         (void)system("stop audioserver >/dev/null 2>&1 || true");
+        (void)system("stop aptouch_daemon >/dev/null 2>&1 || true");
+        (void)system("killall -STOP aptouch_daemon >/dev/null 2>&1 || true");
 
         int drm_fd = -1;
         if (blank_display) {
