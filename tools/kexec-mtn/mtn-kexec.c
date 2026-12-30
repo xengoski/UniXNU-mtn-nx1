@@ -264,6 +264,8 @@ static int setup_linear_drm(void) {
         goto fail_close;
     }
 
+    write_sysfs("/sys/class/backlight/panel0-backlight/brightness", "2000");
+
     printf("DRM linear active: crtc=%u conn=%u %ux%u@%u pitch=%u fb=%u\n",
            chosen_crtc, chosen_conn,
            chosen_mode.hdisplay, chosen_mode.vdisplay, chosen_mode.vrefresh,
@@ -308,6 +310,7 @@ int main(int argc, char **argv) {
     int dry_run = 0;
     int stage = 3;
     int blank_display = 0;
+    int no_smmu_bypass = 0;
     char *img_path = NULL;
     char *dtb_path = NULL;
 
@@ -316,6 +319,8 @@ int main(int argc, char **argv) {
             dry_run = 1;
         } else if (strcmp(argv[i], "--blank-display") == 0) {
             blank_display = 1;
+        } else if (strcmp(argv[i], "--no-smmu-bypass") == 0) {
+            no_smmu_bypass = 1;
         } else if (strcmp(argv[i], "--stage") == 0 && i + 1 < argc) {
             stage = atoi(argv[++i]);
             if (stage < 1 || stage > 3) {
@@ -327,13 +332,13 @@ int main(int argc, char **argv) {
         } else if (!dtb_path) {
             dtb_path = argv[i];
         } else {
-            fprintf(stderr, "Usage: %s [--dry-run] [--blank-display] [--stage 1|2|3] <Image> <dtb>\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--dry-run] [--blank-display] [--no-smmu-bypass] [--stage 1|2|3] <Image> <dtb>\n", argv[0]);
             return 1;
         }
     }
 
     if (!img_path || !dtb_path) {
-        fprintf(stderr, "Usage: %s [--dry-run] [--blank-display] [--stage 1|2|3] <Image> <dtb>\n", argv[0]);
+        fprintf(stderr, "Usage: %s [--dry-run] [--blank-display] [--no-smmu-bypass] [--stage 1|2|3] <Image> <dtb>\n", argv[0]);
         return 1;
     }
 
@@ -446,6 +451,7 @@ int main(int argc, char **argv) {
                 return 1;
             }
             mode |= 0x10U;
+            if (no_smmu_bypass) mode |= 0x20U;
         }
         (void)drm_fd;
 

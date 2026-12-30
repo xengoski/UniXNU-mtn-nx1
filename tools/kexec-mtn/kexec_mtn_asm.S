@@ -105,6 +105,7 @@ kexec_call_void:
 // Args: x0=sg_head_phys, x1=entry_phys, x2=dtb_phys, x3=tramp_phys, x4=l1_phys, x5=mode
 //       mode[3:0]: 0=full jump, 2=halt after MMU off, 3=halt after copy before br x20.
 //       mode[4]:   1=paint 0xE3940000, repoint active DPU SSPP, flush CTL0, switch SID 0x1c00 to VA64 bypass.
+//       mode[5]:   1=skip CB SCTLR.M=0 bypass (keep 1:1 TTBR0 translation active).
 // Invoked directly in .text (PXN=0) so TTBR0 identity map (PXN=0) is live before branching to tramp_phys.
 	.align 3
 	.global kexec_trampoline_start
@@ -415,6 +416,7 @@ kexec_trampoline_start:
 	// 4. Disable DPU context bank translation (preserving Qualcomm bypass SCTLR bits
 	//    and Gunyah CBAR/CBA2R), clear FSR/stall, and flush CB TLB.
 .Ldpu_bypass:
+	tbnz	x24, #5, .Ldpu_skip
 	ldr	w9, [x16, #0x00]
 	mov	w8, #0xe1		// clear M | CFRE | CFIE | CFCFG
 	bic	w9, w9, w8
