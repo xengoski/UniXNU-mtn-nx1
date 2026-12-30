@@ -232,6 +232,9 @@ int main(int argc, char **argv) {
         // Allow Adreno kgsl-3d0 (idle_timer = 80 ms) to enter SLUMBER with zero GPU DMA.
         usleep(300000);
 
+        // Disable Gunyah virtual apps watchdog before halting secondary CPUs.
+        write_sysfs("/sys/devices/platform/hypervisor/hypervisor:qcom,gh-watchdog/disable", "1");
+
         // Disable core_ctl so all secondary CPUs can be taken offline cleanly.
         const int ctl_cpus[] = {0, 4, 7};
         for (size_t i = 0; i < sizeof(ctl_cpus) / sizeof(ctl_cpus[0]); i++) {
