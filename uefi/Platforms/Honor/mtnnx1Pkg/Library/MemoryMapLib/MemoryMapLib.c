@@ -44,7 +44,8 @@ gMemoryDescriptor[] = {
   {"FV_Region",          0xA7AD9000, 0x00400000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK_XN},
   {"UEFI_RESV",          0xA7ED9000, 0x00127000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK_XN},
   {"Kernel",             0xA8000000, 0x10000000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
-  {"DXE_Heap",           0xB8000000, 0x1BA00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"DXE_Heap",           0xB8000000, 0x12800000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"Gunyah_VM_Reserved", 0xCA800000, 0x15C00000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   // Identical cont_splash_region / Display_Reserved as Nothing Phone (3a)
   {"Display_Reserved",   0xE3940000, 0x02B00000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH_XN},
   // GMU_Pool: first 32 MiB of Honor DXE_Heap1 (0xE6440000 + 0x024C0000), identical to asteroids
@@ -52,6 +53,8 @@ gMemoryDescriptor[] = {
   {"DXE_Heap1",          0xE8440000, 0x004C0000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   // Honor TZApps_Reserved is 0x01200000 (smaller than asteroids' 0x05500000; matches live.dtb trusted_apps_region@e9500000)
   {"TZApps_Reserved",    0xE9500000, 0x01200000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
+  {"TZ_QSEE_Reserved",   0xEF400000, 0x08800000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
+  {"Hyp_Tail_Reserved",  0xFB400000, 0x04800000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
 
   // High DRAM (12 GB MTN-NX1): live.dtb + /proc/iomem confirm System RAM 0x8bf800000-0xaffffefff,
   // with Honor static reservations from 0xaef180000-0xaffffefff.

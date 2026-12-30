@@ -503,7 +503,7 @@ int main(int argc, char **argv) {
 
     char param[512];
     snprintf(param, sizeof(param),
-             "cfg=%lx,%lx,%lx,%lx,%lx,%u",
+             "cfg=%lx,%lx,%lx,%lx,%lx,%x",
              (unsigned long)(uintptr_t)img,
              (unsigned long)img_len,
              (unsigned long)(uintptr_t)dtb,

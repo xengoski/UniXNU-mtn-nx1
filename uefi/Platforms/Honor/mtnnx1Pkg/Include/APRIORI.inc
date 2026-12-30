@@ -18,7 +18,8 @@ APRIORI DXE {
   INF Binaries/mtn-nx1/QcomPkg/Drivers/HWIODxe/HWIODxe.inf
   INF Binaries/mtn-nx1/QcomPkg/Drivers/ChipInfoDxe/ChipInfoDxe.inf
   INF Binaries/mtn-nx1/QcomPkg/Drivers/PlatformInfoDxe/PlatformInfoDxe.inf
-  INF Binaries/mtn-nx1/QcomPkg/Drivers/HALIOMMUDxe/HALIOMMUDxe.inf
+  # Disabled for warm kexec: resets apps_smmu while live DPU is scanning out.
+  # INF Binaries/mtn-nx1/QcomPkg/Drivers/HALIOMMUDxe/HALIOMMUDxe.inf
   INF Binaries/mtn-nx1/QcomPkg/Drivers/ULogDxe/ULogDxe.inf
   INF Binaries/mtn-nx1/QcomPkg/Drivers/IPCCDxe/IPCCDxe.inf
   INF Binaries/mtn-nx1/QcomPkg/Drivers/Smp2pDxe/Smp2pDxe.inf
@@ -45,7 +46,8 @@ APRIORI DXE {
 
   INF MdeModulePkg/Universal/Disk/UnicodeCollation/EnglishDxe/EnglishDxe.inf
 
-  INF Binaries/mtn-nx1/QcomPkg/Drivers/SdccDxe/SdccDxe.inf
+  # Disabled for warm kexec: no SD slot on Honor X9d and avoids HALIOMMUDxe dependency.
+  # INF Binaries/mtn-nx1/QcomPkg/Drivers/SdccDxe/SdccDxe.inf
   # Disabled for bring-up: the UFS LUs are stopped after ABL exits (sense 02/04/02) and UFSDxe asserts.
   # INF Binaries/mtn-nx1/QcomPkg/Drivers/UFSDxe/UFSDxe.inf
 

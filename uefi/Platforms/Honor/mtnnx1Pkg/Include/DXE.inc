@@ -27,7 +27,8 @@
   INF Binaries/mtn-nx1/QcomPkg/Drivers/ChipInfoDxe/ChipInfoDxe.inf
   INF Binaries/mtn-nx1/QcomPkg/Drivers/PlatformInfoDxe/PlatformInfoDxe.inf
   INF Binaries/mtn-nx1/QcomPkg/Drivers/DALSYSDxe/DALSYSDxe.inf
-  INF Binaries/mtn-nx1/QcomPkg/Drivers/HALIOMMUDxe/HALIOMMUDxe.inf
+  # Disabled for warm kexec: resets apps_smmu while live DPU is scanning out.
+  # INF Binaries/mtn-nx1/QcomPkg/Drivers/HALIOMMUDxe/HALIOMMUDxe.inf
   INF Binaries/mtn-nx1/QcomPkg/Drivers/HWIODxe/HWIODxe.inf
   INF Binaries/mtn-nx1/QcomPkg/Drivers/TLMMDxe/TLMMDxe.inf
   # Disabled for bring-up: PmicDxe hits a blocked SPMI channel (0x0C74D008) under Gunyah.
@@ -71,7 +72,8 @@
   INF Binaries/mtn-nx1/QcomPkg/Drivers/GpiDxe/GpiDxe.inf
   INF Binaries/mtn-nx1/QcomPkg/Drivers/SPIDxe/SPIDxe.inf
   INF Binaries/mtn-nx1/QcomPkg/Drivers/I2CDxe/I2CDxe.inf
-  INF Binaries/mtn-nx1/QcomPkg/Drivers/SdccDxe/SdccDxe.inf
+  # Disabled for warm kexec: no SD slot on Honor X9d and avoids HALIOMMUDxe dependency.
+  # INF Binaries/mtn-nx1/QcomPkg/Drivers/SdccDxe/SdccDxe.inf
   # Disabled for bring-up: loads TrustZone apps or firmware from partitions, unavailable while UFSDxe is off.
   # INF Binaries/mtn-nx1/QcomPkg/Drivers/FeatureEnablerDxe/FeatureEnablerDxe.inf
 
